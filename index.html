@@ -128,7 +128,7 @@ var memOnly=false, tab="res", msg="", prefill=null, confirmKey=null, refreshing=
 var cloud={ready:false,user:null,sync:"",bad:false,msg:""};
 var opened=false, gateMode="load", gateText="Cargando sesión…";
 
-function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",mep:null,mepManual:false},ui:{range:"30",series:"val"},seq:1};}
+function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false},ui:{range:"30",series:"val"},hist:null,seq:1};}
 function load(){
   try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r),b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}return o;}}catch(e){memOnly=true;}
   return blank();
@@ -272,6 +272,162 @@ function statusHtml(){
   var k=Object.keys(srcStatus);
   var h=k.map(function(n){var s=srcStatus[n];return '<span class="pill '+(s.ok?"ok":"bad")+'">'+esc(n)+": "+esc(s.t)+"</span>";}).join("");
   return (refreshing?'<span class="pill">Actualizando…</span>':"")+h+'<span>Últ. act.: '+ago(lastRefresh)+"</span>";
+}
+
+/* ---------- historial hacia atrás ---------- */
+var hist={run:false,prog:""};
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function addDays(d,n){var x=new Date(d+"T12:00:00Z");x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);}
+function r2(n){return Math.round(n*100)/100;}
+function histProg(t){hist.prog=t;var e=document.getElementById("h-prog");if(e)e.textContent=t;}
+// último cierre conocido hasta 7 días antes (fines de semana y feriados)
+function pxOn(ser,d){for(var i=0;i<=7;i++){var v=ser[addDays(d,-i)];if(v!=null)return v;}return null;}
+// días sin foto desde el movimiento más antiguo hasta ayer (hoy es la foto real)
+function histDays(){
+  if(!S.tx.length)return [];
+  var d=S.tx.reduce(function(m,t){return t.d<m?t.d:m;},S.tx[0].d),end=addDays(today(),-1),out=[];
+  for(;d<=end;d=addDays(d,1))if(!S.snaps[d])out.push(d);
+  return out;
+}
+function histTwelve(s,from,key){
+  return getJson("https://api.twelvedata.com/time_series?symbol="+encodeURIComponent(s)+"&interval=1day&start_date="+from+"&end_date="+today()+"&outputsize=5000&order=asc&apikey="+encodeURIComponent(key),20000).then(function(j){
+    if(!j||j.status==="error"||!Array.isArray(j.values)){var e=new Error(j&&j.message?String(j.message).replace(/\*\*/g,"").split(". ")[0]:"sin datos");e.code=j&&j.code;throw e;}
+    var px={};j.values.forEach(function(v){var c=Number(v.close);if(c>0)px[String(v.datetime).slice(0,10)]=c;});
+    return {px:px,notes:[]};
+  });
+}
+function histKraken(s){
+  var map={BTC:"XBT",DOGE:"XDG"};
+  return getJson("https://api.kraken.com/0/public/OHLC?pair="+(map[s]||s)+"USD&interval=1440",20000).then(function(j){
+    if(j.error&&j.error.length)throw new Error(j.error[0]);
+    var res=j.result||{},k=Object.keys(res).filter(function(x){return x!=="last";})[0];
+    if(!k)throw new Error("sin datos");
+    var px={};res[k].forEach(function(r){var c=Number(r[4]);if(c>0)px[new Date(r[0]*1000).toISOString().slice(0,10)]=c;});
+    return {px:px,notes:[]};
+  });
+}
+// data912 no ajusta por cambios de ratio y tiene algún dato suelto falso
+function histCedear(s){
+  return getJson("https://data912.com/historical/cedears/"+encodeURIComponent(s),20000).then(function(j){
+    var rows=listFrom(j).filter(function(r){return r&&r.date&&Number(r.c)>0;}).map(function(r){return {d:String(r.date).slice(0,10),c:Number(r.c)};})
+      .sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:0;});
+    if(!rows.length)throw new Error("sin datos");
+    var notes=[],clean=[];
+    // 1) un salto grande que se revierte al día siguiente es un dato falso: se descarta
+    rows.forEach(function(r,i){
+      var p=clean.length?clean[clean.length-1].c:null,n=rows[i+1];
+      if(p&&n){var up=r.c/p,back=n.c/r.c;if((up<0.65||up>1.54)&&Math.abs(Math.log(up*back))<Math.log(1.15)){notes.push("ignoré un dato falso del "+r.d);return;}}
+      clean.push(r);
+    });
+    // 2) un salto que se mantiene y coincide con un ratio simple es un cambio de ratio: se ajustan los precios anteriores
+    var px={},f=1;
+    for(var i=clean.length-1;i>=0;i--){
+      px[clean[i].d]=clean[i].c*f;
+      if(!i)break;
+      var r=clean[i].c/clean[i-1].c;
+      if(r>=0.65&&r<=1.54)continue;
+      var q=null;
+      for(var n=2;n<=20&&!q;n++){if(Math.abs(r*n-1)<0.1)q=1/n;else if(Math.abs(r/n-1)<0.1)q=n;}
+      if(q){f*=q;notes.push("ajusté un cambio de ratio del "+clean[i].d+" ("+(q<1?"1 → "+Math.round(1/q):Math.round(q)+" → 1")+")");}
+      else notes.push("salto de "+pct((r-1)*100,true)+" el "+clean[i].d+" sin ajustar, revisalo");
+    }
+    return {px:px,notes:notes};
+  });
+}
+function histMep(){
+  return getJson("https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa",20000).then(function(j){
+    var px={};listFrom(j).forEach(function(r){var v=Number(r.venta||r.compra);if(v>0&&r.fecha)px[String(r.fecha).slice(0,10)]=v;});
+    if(!Object.keys(px).length)throw new Error("sin datos");
+    return px;
+  });
+}
+function rebuildHistory(){
+  if(hist.run)return;
+  var days=histDays();
+  if(!days.length){histProg("No falta ningún día: el historial ya está completo.");return;}
+  var from=days[0],last=days[days.length-1],key=(S.set.twelvedata||"").trim();
+  var firstTx={};S.tx.forEach(function(t){if(t.d<=last&&(!firstTx[t.s]||t.d<firstTx[t.s]))firstTx[t.s]=t.d;});
+  var list=Object.keys(firstTx).sort(),series={},res={},mepSer=null,tdLast=0;
+  function tdWait(step){
+    var w=tdLast+8000-Date.now(); // plan gratis: 8 pedidos por minuto
+    return (w>0?(histProg(step+": esperando el límite de Twelve Data…"),sleep(w)):Promise.resolve()).then(function(){tdLast=Date.now();});
+  }
+  function is429(e){return e&&(e.code===429||/429/.test(e.message||""));}
+  hist.run=true;histProg("Empezando…");if(tab==="aju")render();
+  var chain=Promise.resolve();
+  if(list.some(function(s){return (S.assets[s]||{}).kind==="cedear";}))
+    chain=chain.then(function(){histProg("Dólar MEP histórico…");return histMep().then(function(m){mepSer=m;},function(){mepSer=null;});});
+  list.forEach(function(s,i){
+    chain=chain.then(function(){
+      var a=S.assets[s]||{kind:"us"},step=(i+1)+"/"+list.length+" · "+s,job;
+      if(a.kind==="cash"){series[s]="const";res[s]={ok:true,src:"efectivo (vale 1)"};return;}
+      if(a.kind==="manual"){if(a.price>0){series[s]="const";res[s]={ok:true,src:"valor actual constante"};}else res[s]={ok:false,why:"no tiene valor cargado"};return;}
+      if(a.kind==="crypto"){histProg(step+" (Kraken)…");job=histKraken(s);}
+      else if(a.kind==="cedear"){histProg(step+" (data912)…");job=histCedear(s);}
+      else{
+        if(!key){res[s]={ok:false,why:"falta la clave de Twelve Data"};return;}
+        job=tdWait(step).then(function(){histProg(step+" (Twelve Data)…");return histTwelve(s,from,key);}).catch(function(e){
+          if(!is429(e))throw e;
+          histProg(step+": límite de Twelve Data, espero 60 s…");
+          return sleep(60000).then(function(){tdLast=Date.now();return histTwelve(s,from,key);});
+        });
+      }
+      return job.then(function(r){
+        var ks=Object.keys(r.px).sort();
+        if(!ks.length){res[s]={ok:false,why:"sin precios"};return;}
+        series[s]=r.px;
+        var notes=r.notes.slice(0,4);
+        if(ks[0]>firstTx[s])notes.unshift("hay precios recién desde "+ks[0]);
+        res[s]={ok:true,src:{crypto:"Kraken",cedear:"data912"}[a.kind]||"Twelve Data",notes:notes};
+      },function(e){res[s]={ok:false,why:(e&&e.message)||"error"};});
+    });
+  });
+  chain.then(function(){
+    histProg("Calculando…");
+    var txs=S.tx.slice().sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.id-b.id;}),qty={},ti=0,made=0,skip={},approx=false,mepNow=mep();
+    days.forEach(function(d){
+      while(ti<txs.length&&txs[ti].d<=d){var t=txs[ti++],k=t.a+"|"+t.s;qty[k]=(qty[k]||0)+(t.t==="buy"?t.q:-t.q);}
+      var tot=0,b={},miss=null;
+      Object.keys(qty).forEach(function(k){
+        var q=qty[k];if(miss||!(q>1e-9))return;
+        var cut=k.lastIndexOf("|"),acct=k.slice(0,cut),s=k.slice(cut+1),a=S.assets[s]||{kind:"us",ccy:"USD"},ser=series[s],v;
+        if(!ser){miss=s;return;}
+        if(ser==="const")v=(a.kind==="cash"?1:a.price)*q;
+        else{
+          var px=pxOn(ser,d);if(px==null){miss=s;return;}
+          if(a.ccy==="ARS"){var m=mepSer?pxOn(mepSer,d):null;if(m==null){m=mepNow;approx=true;}if(!m){miss="dólar MEP";return;}v=px*q/m;}
+          else v=px*q;
+        }
+        tot+=v;b[acct]=(b[acct]||0)+v;
+      });
+      if(miss){skip[miss]=(skip[miss]||0)+1;return;}
+      if(tot<=0||S.snaps[d])return;
+      var sn={t:r2(tot),f:r2(netFlows(d)),b:{},r:1};
+      Object.keys(b).forEach(function(x){sn.b[x]=r2(b[x]);});
+      S.snaps[d]=sn;made++;
+    });
+    S.hist={d:today(),made:made,skip:skip,approx:approx,assets:res};
+    hist.run=false;histProg("");save();render();
+  });
+}
+function rebuildHtml(){
+  var h='<div class="card"><h2>Historial</h2><p class="small muted" style="margin:6px 0 12px">Arma las fotos diarias que faltan desde tu primer movimiento, con los precios de cierre de cada día. Nunca pisa los días ya guardados.</p>';
+  h+='<button class="btn" id="h-run" type="button"'+(hist.run?" disabled":"")+'>'+(hist.run?"Reconstruyendo…":"Reconstruir historial")+'</button>';
+  h+='<div class="msg muted" id="h-prog" role="status" style="margin-top:8px">'+esc(hist.prog)+"</div>";
+  var r=S.hist;
+  if(r&&!hist.run){
+    var sk=Object.keys(r.skip||{});
+    h+='<p class="small" style="margin:4px 0 8px">Última vez el '+esc(r.d)+": <b>"+r.made+"</b> día(s) agregados"+(sk.length?", algunos omitidos por falta de precio.":".")+"</p>";
+    Object.keys(r.assets||{}).forEach(function(s){
+      var x=r.assets[s];
+      h+='<div class="hist"><div class="small" style="min-width:0"><b>'+esc(s)+'</b> <span class="'+(x.ok?"up":"down")+'">'+(x.ok?"✓ "+esc(x.src):"✗ "+esc(x.why))+"</span>";
+      (x.notes||[]).forEach(function(n){h+='<div class="tiny muted">'+esc(n)+"</div>";});
+      h+="</div></div>";
+    });
+    if(sk.length)h+='<div class="banner" style="margin-top:10px">Días sin crear porque faltaba el precio de: '+sk.map(function(s){return esc(s)+" ("+r.skip[s]+")";}).join(", ")+". No se inventan valores: esos días quedan vacíos.</div>";
+    if(r.approx)h+='<div class="banner" style="margin-top:10px">No se pudo obtener el dólar MEP histórico: los CEDEARs se pasaron a USD con el MEP actual, así que esos valores son aproximados.</div>';
+  }
+  return h+"</div>";
 }
 
 /* ---------- vistas ---------- */
@@ -435,10 +591,12 @@ function gateRender(){
 function vAju(){
   var h=cloudHtml()+'<div class="card"><h2>Precios automáticos</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">';
   h+='<div class="field"><label for="s-fh">Clave de Finnhub (gratis, para acciones y ETF de EE.UU.)</label><input id="s-fh" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.finnhub)+'" placeholder="Pegá tu clave"></div>';
+  h+='<div class="field"><label for="s-td">Clave de Twelve Data (gratis, para reconstruir el historial de acciones y ETF)</label><input id="s-td" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.twelvedata||"")+'" placeholder="Pegá tu clave"></div>';
   h+='<div class="field"><label for="s-mep">Dólar MEP (AR$ por USD)</label><input id="s-mep" inputmode="decimal" value="'+(S.set.mep||"")+'" placeholder="Se completa solo"></div>';
   h+='<label class="small" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="s-mm" style="width:20px;min-height:20px"'+(S.set.mepManual?" checked":"")+'> Usar mi valor y no actualizarlo solo</label>';
   h+='<button class="btn" id="s-save" type="button">Guardar</button><div class="msg" id="s-msg" role="status"></div></div>';
-  h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. La clave se guarda solo en este navegador.</p></div>';
+  h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. Las claves se guardan en tus datos (y en tu cuenta), nunca en el código.</p></div>';
+  h+=rebuildHtml();
   h+='<div class="card"><h2>Brokers</h2><div class="chips" style="margin-top:10px">'+S.accounts.map(function(a){return '<span class="pill small">'+esc(a)+"</span>";}).join("")+'</div><div style="display:flex;gap:8px;margin-top:12px"><input id="s-acc" placeholder="Nuevo broker" aria-label="Nuevo broker"><button class="btn" id="s-addacc" type="button" style="flex:none">Agregar</button></div></div>';
   h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">'+(cloud.user?"Tus datos ya se guardan en tu cuenta. Igual podés copiarlos y guardarlos en tus notas.":"Sin cuenta, los datos viven solo en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.")+'</p>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b-copy" type="button">Copiar copia</button><button class="btn ghost" id="b-imp" type="button">Importar copia</button></div>';
@@ -550,11 +708,13 @@ document.addEventListener("click",function(e){
     confirmKey=null;msg="Movimiento borrado.";save();snapshot();render();return;
   }
   if(el.id==="refresh"){refreshPrices();return;}
+  if(el.id==="h-run"){rebuildHistory();return;}
   if(el.id==="c-out"){if(window.Cloud)window.Cloud.signOut();return;}
   if(el.id==="g-reset"){if(window.Cloud)window.Cloud.reset(val("g-em").trim());return;}
   if(el.id==="g-retry"){location.reload();return;}
   if(el.id==="s-save"){
     S.set.finnhub=val("s-fh").trim();
+    S.set.twelvedata=val("s-td").trim();
     var m=parseNum(val("s-mep"));S.set.mepManual=document.getElementById("s-mm").checked;
     if(m>0)S.set.mep=m;else if(S.set.mepManual){say("s-msg","Poné un valor de dólar MEP o desmarcá la casilla.",true);return;}
     save();say("s-msg","Guardado. Actualizando precios…");refreshPrices();return;
