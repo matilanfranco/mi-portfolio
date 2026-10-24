@@ -282,11 +282,18 @@ function r2(n){return Math.round(n*100)/100;}
 function histProg(t){hist.prog=t;var e=document.getElementById("h-prog");if(e)e.textContent=t;}
 // último cierre conocido hasta 7 días antes (fines de semana y feriados)
 function pxOn(ser,d){for(var i=0;i<=7;i++){var v=ser[addDays(d,-i)];if(v!=null)return v;}return null;}
-// días sin foto desde el movimiento más antiguo hasta ayer (hoy es la foto real)
-function histDays(){
+// firma de los movimientos: si cambió desde la última reconstrucción, las fotos estimadas quedaron viejas
+function histSig(){
+  var s=JSON.stringify(S.tx.map(function(t){return [t.d,t.a,t.s,t.t,t.q];})),h=0;
+  for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;
+  return String(h);
+}
+// días a calcular desde el movimiento más antiguo hasta ayer (hoy es la foto real):
+// los que no tienen foto, las estimadas si los movimientos cambiaron (est) y, solo si lo pedís, las guardadas por la app (real)
+function histDays(est,real){
   if(!S.tx.length)return [];
   var d=S.tx.reduce(function(m,t){return t.d<m?t.d:m;},S.tx[0].d),end=addDays(today(),-1),out=[];
-  for(;d<=end;d=addDays(d,1))if(!S.snaps[d])out.push(d);
+  for(;d<=end;d=addDays(d,1)){var x=S.snaps[d];if(!x||(x.r?est:real))out.push(d);}
   return out;
 }
 function histTwelve(s,from,key){
@@ -343,7 +350,11 @@ function histMep(){
 }
 function rebuildHistory(){
   if(hist.run)return;
-  var days=histDays();
+  var cb=document.getElementById("h-real"),real=!!(cb&&cb.checked),sig=histSig();
+  // sin movimientos nuevos y sin activos que hayan fallado, no hay nada que volver a pedir
+  var failed=S.hist&&Object.keys(S.hist.assets||{}).some(function(s){return !S.hist.assets[s].ok;});
+  if(S.hist&&S.hist.sig===sig&&!failed&&!real){histProg("Ya está al día con tus movimientos actuales.");return;}
+  var days=histDays(!S.hist||S.hist.sig!==sig,real);
   if(!days.length){histProg("No falta ningún día: el historial ya está completo.");return;}
   var from=days[0],last=days[days.length-1],key=(S.set.twelvedata||"").trim();
   var firstTx={};S.tx.forEach(function(t){if(t.d<=last&&(!firstTx[t.s]||t.d<firstTx[t.s]))firstTx[t.s]=t.d;});
@@ -386,6 +397,7 @@ function rebuildHistory(){
     histProg("Calculando…");
     var txs=S.tx.slice().sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.id-b.id;}),qty={},ti=0,made=0,skip={},approx=false,mepNow=mep();
     days.forEach(function(d){
+      var ex=S.snaps[d],mine=!!(ex&&ex.r);
       while(ti<txs.length&&txs[ti].d<=d){var t=txs[ti++],k=t.a+"|"+t.s;qty[k]=(qty[k]||0)+(t.t==="buy"?t.q:-t.q);}
       var tot=0,b={},miss=null;
       Object.keys(qty).forEach(function(k){
@@ -400,24 +412,27 @@ function rebuildHistory(){
         }
         tot+=v;b[acct]=(b[acct]||0)+v;
       });
-      if(miss){skip[miss]=(skip[miss]||0)+1;return;}
-      if(tot<=0||S.snaps[d])return;
+      // una foto estimada vieja que ya no se puede calcular se borra; las guardadas por la app nunca se borran
+      if(miss){skip[miss]=(skip[miss]||0)+1;if(mine)delete S.snaps[d];return;}
+      if(tot<=0){if(mine)delete S.snaps[d];return;}
+      if(ex&&!mine&&!real)return;
       var sn={t:r2(tot),f:r2(netFlows(d)),b:{},r:1};
       Object.keys(b).forEach(function(x){sn.b[x]=r2(b[x]);});
       S.snaps[d]=sn;made++;
     });
-    S.hist={d:today(),made:made,skip:skip,approx:approx,assets:res};
+    S.hist={d:today(),sig:sig,made:made,skip:skip,approx:approx,assets:res};
     hist.run=false;histProg("");save();render();
   });
 }
 function rebuildHtml(){
-  var h='<div class="card"><h2>Historial</h2><p class="small muted" style="margin:6px 0 12px">Arma las fotos diarias que faltan desde tu primer movimiento, con los precios de cierre de cada día. Nunca pisa los días ya guardados.</p>';
+  var h='<div class="card"><h2>Historial</h2><p class="small muted" style="margin:6px 0 12px">Arma las fotos diarias desde tu primer movimiento, con los precios de cierre de cada día. Si cambiaste movimientos desde la última vez, rehace las fotos estimadas. Los días que guardó la app al abrirse no se tocan.</p>';
+  h+='<label class="small" style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input type="checkbox" id="h-real" style="width:20px;min-height:20px"'+(hist.run?" disabled":"")+'> Reemplazar también esos días guardados (antes de hoy)</label>';
   h+='<button class="btn" id="h-run" type="button"'+(hist.run?" disabled":"")+'>'+(hist.run?"Reconstruyendo…":"Reconstruir historial")+'</button>';
   h+='<div class="msg muted" id="h-prog" role="status" style="margin-top:8px">'+esc(hist.prog)+"</div>";
   var r=S.hist;
   if(r&&!hist.run){
     var sk=Object.keys(r.skip||{});
-    h+='<p class="small" style="margin:4px 0 8px">Última vez el '+esc(r.d)+": <b>"+r.made+"</b> día(s) agregados"+(sk.length?", algunos omitidos por falta de precio.":".")+"</p>";
+    h+='<p class="small" style="margin:4px 0 8px">Última vez el '+esc(r.d)+": <b>"+r.made+"</b> día(s) calculados"+(sk.length?", algunos omitidos por falta de precio.":".")+"</p>";
     Object.keys(r.assets||{}).forEach(function(s){
       var x=r.assets[s];
       h+='<div class="hist"><div class="small" style="min-width:0"><b>'+esc(s)+'</b> <span class="'+(x.ok?"up":"down")+'">'+(x.ok?"✓ "+esc(x.src):"✗ "+esc(x.why))+"</span>";
