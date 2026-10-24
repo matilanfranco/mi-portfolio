@@ -109,6 +109,7 @@ var OPS={buy:"Compra",sell:"Venta",set:"Fijar cantidad",price:"Actualizar precio
 var TABS=[["res","Resumen"],["bro","Brokers"],["mov","Mover"],["sta","Stats"],["aju","Ajustes"]];
 
 var memOnly=false, tab="res", msg="", prefill=null, confirmKey=null, refreshing=false, lastRefresh=null, srcStatus={};
+var cloud={ready:false,user:null,sync:"",bad:false,msg:""};
 
 function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",mep:null,mepManual:false},ui:{range:"30",series:"val"},seq:1};}
 function load(){
@@ -116,7 +117,8 @@ function load(){
   return blank();
 }
 var S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){memOnly=true;}}
+// auto=true: guardado automático (precios, foto diaria, filtros), no cuenta como cambio del usuario
+function save(auto){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){memOnly=true;}if(window.Cloud)window.Cloud.push(auto);}
 
 /* ---------- utilidades ---------- */
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
@@ -171,7 +173,7 @@ function snapshot(){
   var d=today();
   S.snaps[d]={t:Math.round(t.total*100)/100,f:Math.round(netFlows(d)*100)/100,b:{}};
   Object.keys(t.byAcct).forEach(function(a){S.snaps[d].b[a]=Math.round(t.byAcct[a]*100)/100;});
-  save();
+  save(true);
 }
 
 /* ---------- precios ---------- */
@@ -245,7 +247,7 @@ function refreshPrices(){
   return Promise.all(jobs.map(function(j){
     return j[1]().then(function(r){srcStatus[j[0]]={ok:true,t:r};},function(e){srcStatus[j[0]]={ok:false,t:(e&&e.message)||"error"};});
   })).then(function(){
-    refreshing=false;lastRefresh=Date.now();save();snapshot();render();
+    refreshing=false;lastRefresh=Date.now();save(true);snapshot();render();
   });
 }
 function paintStatus(){var el=document.getElementById("status");if(el)el.innerHTML=statusHtml();var b=document.getElementById("refresh");if(b){b.disabled=refreshing;b.textContent=refreshing?"Actualizando…":"Actualizar precios";}}
@@ -400,19 +402,35 @@ function vSta(){
   h+="</div></div>";
   return h;
 }
+function cloudHtml(){
+  var h='<div class="card"><h2>Cuenta</h2>';
+  if(location.protocol==="file:")return h+'<p class="small muted" style="margin:6px 0 0">La cuenta solo funciona con la página publicada (GitHub Pages), no abriendo el archivo.</p></div>';
+  if(!cloud.ready)return h+'<p class="small muted" style="margin:6px 0 0">Cargando… (necesita internet)</p></div>';
+  if(cloud.user){
+    h+='<p class="small" style="margin:6px 0 0">Sesión iniciada como <b>'+esc(cloud.user)+'</b>. Tus datos se guardan en tu cuenta y se ven igual en todos tus dispositivos.</p>';
+    h+='<div class="msg '+(cloud.bad?"down":"muted")+'" id="c-sync" role="status" style="margin:8px 0">'+esc(cloud.sync)+'</div>';
+    return h+'<button class="btn ghost" id="c-out" type="button">Cerrar sesión</button></div>';
+  }
+  h+='<p class="small muted" style="margin:6px 0 12px">Iniciá sesión para guardar tus datos en la nube y verlos desde cualquier dispositivo.</p>';
+  h+='<form id="cf" style="display:flex;flex-direction:column;gap:12px" novalidate><div class="field"><label for="c-em">Email</label><input id="c-em" type="email" autocomplete="username" autocapitalize="off" spellcheck="false"></div>';
+  h+='<div class="field"><label for="c-pw">Contraseña</label><input id="c-pw" type="password" autocomplete="current-password"></div>';
+  h+='<div class="msg '+(cloud.bad?"down":"up")+'" id="c-msg" role="status">'+esc(cloud.msg)+'</div>';
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="submit">Iniciar sesión</button><button class="btn ghost" id="c-reset" type="button">Olvidé mi contraseña</button></div></form></div>';
+  return h;
+}
 function vAju(){
-  var h='<div class="card"><h2>Precios automáticos</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">';
+  var h=cloudHtml()+'<div class="card"><h2>Precios automáticos</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">';
   h+='<div class="field"><label for="s-fh">Clave de Finnhub (gratis, para acciones y ETF de EE.UU.)</label><input id="s-fh" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.finnhub)+'" placeholder="Pegá tu clave"></div>';
   h+='<div class="field"><label for="s-mep">Dólar MEP (AR$ por USD)</label><input id="s-mep" inputmode="decimal" value="'+(S.set.mep||"")+'" placeholder="Se completa solo"></div>';
   h+='<label class="small" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="s-mm" style="width:20px;min-height:20px"'+(S.set.mepManual?" checked":"")+'> Usar mi valor y no actualizarlo solo</label>';
   h+='<button class="btn" id="s-save" type="button">Guardar</button><div class="msg" id="s-msg" role="status"></div></div>';
   h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. La clave se guarda solo en este navegador.</p></div>';
   h+='<div class="card"><h2>Brokers</h2><div class="chips" style="margin-top:10px">'+S.accounts.map(function(a){return '<span class="pill small">'+esc(a)+"</span>";}).join("")+'</div><div style="display:flex;gap:8px;margin-top:12px"><input id="s-acc" placeholder="Nuevo broker" aria-label="Nuevo broker"><button class="btn" id="s-addacc" type="button" style="flex:none">Agregar</button></div></div>';
-  h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">Los datos viven en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.</p>';
+  h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">'+(cloud.user?"Tus datos ya se guardan en tu cuenta. Igual podés copiarlos y guardarlos en tus notas.":"Sin cuenta, los datos viven solo en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.")+'</p>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b-copy" type="button">Copiar copia</button><button class="btn ghost" id="b-imp" type="button">Importar copia</button></div>';
   h+='<textarea id="b-box" aria-label="Copia de seguridad" style="margin-top:12px" placeholder="Acá aparece la copia. Para restaurar, pegá una copia y tocá Importar."></textarea><div class="msg" id="b-msg" role="status"></div></div>';
   h+='<div class="card"><h2>Instalar en el celular</h2><p class="small muted" style="margin:6px 0 0">iPhone: abrí esta página en Safari, tocá Compartir y elegí “Agregar a pantalla de inicio”. Android: menú de Chrome, “Agregar a la pantalla principal”.</p></div>';
-  h+='<div class="card"><h2>Borrar todo</h2><p class="small muted" style="margin:6px 0 12px">Elimina posiciones, aportes e historial de este navegador.</p><button class="btn '+(confirmKey==="wipe"?"danger":"ghost")+'" id="b-wipe" type="button">'+(confirmKey==="wipe"?"Tocá de nuevo para borrar":"Borrar todo")+"</button></div>";
+  h+='<div class="card"><h2>Borrar todo</h2><p class="small muted" style="margin:6px 0 12px">Elimina posiciones, aportes e historial de este navegador'+(cloud.user?" y de tu cuenta":"")+'.</p><button class="btn '+(confirmKey==="wipe"?"danger":"ghost")+'" id="b-wipe" type="button">'+(confirmKey==="wipe"?"Tocá de nuevo para borrar":"Borrar todo")+"</button></div>";
   if(memOnly)h+='<div class="banner">Este navegador no deja guardar datos: lo que cargues se pierde al cerrar. Usá la copia de seguridad.</div>';
   return h;
 }
@@ -500,8 +518,8 @@ document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
   if(el.dataset.tab){tab=el.dataset.tab;msg="";confirmKey=null;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.go){tab=el.dataset.go;render();return;}
-  if(el.dataset.range){S.ui.range=el.dataset.range;save();render();return;}
-  if(el.dataset.series){S.ui.series=el.dataset.series;save();render();return;}
+  if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
+  if(el.dataset.series){S.ui.series=el.dataset.series;save(true);render();return;}
   if(el.dataset.pos){var pr=el.dataset.pos.split("|");prefill={a:pr[0],s:pr[1],op:"buy"};tab="mov";msg="";render();window.scrollTo(0,0);return;}
   if(el.dataset.del){
     var key=el.dataset.del;
@@ -518,6 +536,8 @@ document.addEventListener("click",function(e){
     confirmKey=null;msg="Movimiento borrado.";save();snapshot();render();return;
   }
   if(el.id==="refresh"){refreshPrices();return;}
+  if(el.id==="c-out"){if(window.Cloud)window.Cloud.signOut();return;}
+  if(el.id==="c-reset"){if(window.Cloud)window.Cloud.reset(val("c-em").trim());return;}
   if(el.id==="s-save"){
     S.set.finnhub=val("s-fh").trim();
     var m=parseNum(val("s-mep"));S.set.mepManual=document.getElementById("s-mm").checked;
@@ -543,14 +563,128 @@ document.addEventListener("click",function(e){
     S=blank();confirmKey=null;save();render();return;
   }
 });
-document.addEventListener("submit",function(e){if(e.target.id==="mf"){e.preventDefault();submitMov();}});
+document.addEventListener("submit",function(e){
+  if(e.target.id==="mf"){e.preventDefault();submitMov();}
+  if(e.target.id==="cf"){e.preventDefault();if(window.Cloud)window.Cloud.signIn(val("c-em").trim(),val("c-pw"));}
+});
 document.addEventListener("input",function(e){if(tab==="mov"&&(e.target.id==="f-s"))syncForm();});
 document.addEventListener("change",function(e){if(tab==="mov"&&(e.target.id==="f-op"||e.target.id==="f-k"))syncForm();});
+
+/* ---------- puente con Firebase (script de abajo) ---------- */
+function typing(){var a=document.activeElement;return !!a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);}
+window.App={
+  data:function(){return S;},
+  // reemplaza los datos locales por los de la nube; first=true en la primera carga de la sesión
+  replace:function(o,first){
+    if(!o||!Array.isArray(o.tx)||!Array.isArray(o.accounts))return;
+    if(first&&(S.tx.length||S.flows.length)){try{localStorage.setItem(KEY+"-backup",JSON.stringify(S));}catch(e){}}
+    var b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}
+    S=o;confirmKey=null;
+    try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){memOnly=true;}
+    if(!typing())render();
+    if(first){snapshot();refreshPrices();}
+  },
+  cloud:function(c){
+    for(var k in c)cloud[k]=c[k];
+    if("user" in c||"ready" in c){if(tab==="aju")render();return;}
+    var e=document.getElementById("c-sync");if(e){e.textContent=cloud.sync;e.className="msg "+(cloud.bad?"down":"muted");}
+    var m=document.getElementById("c-msg");if(m){m.textContent=cloud.msg;m.className="msg "+(cloud.bad?"down":"up");}
+  }
+};
 
 render();
 snapshot();
 refreshPrices();
 })();
+</script>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import {getFirestore,doc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+const firebaseConfig={
+  apiKey:"AIzaSyCpQEmyxq9_B_k7hlfrjs5W9CM9P9uP5GM",
+  authDomain:"mi-portfolio-209bf.firebaseapp.com",
+  projectId:"mi-portfolio-209bf",
+  storageBucket:"mi-portfolio-209bf.firebasestorage.app",
+  messagingSenderId:"1058256759812",
+  appId:"1:1058256759812:web:efa654702938cbe0c81951"
+};
+const PEND="mi-portfolio-pend"; // uid con cambios del usuario que todavía no llegaron a la nube
+const App=window.App;
+const fbApp=initializeApp(firebaseConfig),auth=getAuth(fbApp),db=getFirestore(fbApp);
+let uid=null,ref=null,unsub=null,ready=false,dirty=false,timer=null,last=null;
+
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function lsSet(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}}
+function sync(t,bad){App.cloud({sync:t,bad:!!bad});}
+function errText(e){
+  const c=(e&&e.code)||"";
+  if(c==="auth/invalid-credential"||c==="auth/wrong-password"||c==="auth/user-not-found"||c==="auth/invalid-email")return "Email o contraseña incorrectos.";
+  if(c==="auth/too-many-requests")return "Demasiados intentos. Probá en unos minutos.";
+  if(c==="auth/network-request-failed"||c==="unavailable")return "Sin conexión.";
+  if(c==="permission-denied")return "Firebase rechazó el acceso: revisá las reglas de Firestore.";
+  return "Error: "+(c||(e&&e.message)||"desconocido");
+}
+
+function flush(){
+  clearTimeout(timer);timer=null;
+  if(!dirty||!ready||!ref)return;
+  dirty=false;
+  const txt=JSON.stringify(App.data());
+  if(txt===last)return;
+  last=txt;sync("Guardando…");
+  const myUid=uid;
+  setDoc(ref,{data:txt,upd:Date.now()}).then(()=>{
+    if(!dirty&&lsGet(PEND)===myUid)lsSet(PEND,null);
+    if(!dirty)sync("Guardado en la nube");
+  },e=>{dirty=true;last=null;sync(errText(e),true);});
+}
+
+window.Cloud={
+  push(auto){
+    if(!uid)return;
+    if(!auto)lsSet(PEND,uid);
+    if(!ready)return;
+    dirty=true;clearTimeout(timer);timer=setTimeout(flush,1500);
+  },
+  signIn(email,pw){
+    if(!email||!pw){App.cloud({msg:"Completá email y contraseña.",bad:true});return;}
+    App.cloud({msg:"Entrando…",bad:false});
+    signInWithEmailAndPassword(auth,email,pw).catch(e=>App.cloud({msg:errText(e),bad:true}));
+  },
+  signOut(){flush();signOut(auth);},
+  reset(email){
+    if(!email){App.cloud({msg:"Escribí tu email arriba y tocá de nuevo.",bad:true});return;}
+    sendPasswordResetEmail(auth,email).then(()=>App.cloud({msg:"Te mandamos un mail para cambiar la contraseña.",bad:false}),e=>App.cloud({msg:errText(e),bad:true}));
+  }
+};
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flush();});
+
+onAuthStateChanged(auth,user=>{
+  if(unsub){unsub();unsub=null;}
+  clearTimeout(timer);ready=false;dirty=false;last=null;
+  if(!user){uid=null;ref=null;App.cloud({ready:true,user:null,msg:"",bad:false});return;}
+  uid=user.uid;ref=doc(db,"users",uid);
+  App.cloud({ready:true,user:user.email,sync:"Sincronizando…",msg:"",bad:false});
+  unsub=onSnapshot(ref,{includeMetadataChanges:false},snap=>{
+    if(snap.metadata.hasPendingWrites)return;
+    if(!ready){
+      if(snap.metadata.fromCache)return; // esperar la respuesta real del servidor
+      ready=true;
+      const remote=snap.exists()?snap.get("data"):null;
+      if(remote==null||lsGet(PEND)===uid){dirty=true;flush();return;} // primera vez, o cambios locales sin subir
+      last=remote;
+      if(remote!==JSON.stringify(App.data()))App.replace(JSON.parse(remote),true);
+      sync("Sincronizado");
+      return;
+    }
+    const txt=snap.exists()?snap.get("data"):null;
+    if(txt==null||dirty||txt===last)return;
+    last=txt;App.replace(JSON.parse(txt),false);sync("Actualizado desde otro dispositivo");
+  },e=>sync(errText(e),true));
+});
 </script>
 
 </body>
