@@ -169,6 +169,7 @@ function positions(){
     out.push(p);}});
   return out;
 }
+function flowsEst(){return S.flows.length>0&&S.flows.every(function(f){return f.est;});}
 function netFlows(upTo){var s=0;S.flows.forEach(function(f){if(!upTo||f.d<=upTo)s+=f.amt;});return s;}
 function totals(ps){
   var t={total:0,day:0,dayBase:0,missing:0,byAcct:{},byCat:{},bySym:{}};
@@ -348,13 +349,37 @@ function histMep(){
     return px;
   });
 }
+// precio de compra = cierre del día de cada movimiento; aporte = lo que costó (las ventas cuentan como retiro).
+// Solo toca lo estimado (pe / est): un precio o un aporte que cargaste vos no se pisa.
+function estimateCosts(series,mepSer,mepNow){
+  var st={tx:0,flows:0,noPx:0,realFlows:S.flows.some(function(f){return !f.est;}),approx:false},agg={};
+  S.tx.forEach(function(t){
+    var a=S.assets[t.s]||{kind:"us",ccy:"USD"},ser=series[t.s];
+    if(a.kind==="manual")return; // su costo no se puede estimar
+    var px=a.kind==="cash"?1:(ser&&ser!=="const"?pxOn(ser,t.d):null),own=t.t==="buy"&&t.p>0&&!t.pe,unit=own?t.p:px;
+    if(unit==null){st.noPx++;return;}
+    if(t.t==="buy"&&!own){t.p=px;t.pe=1;st.tx++;}
+    var v=unit*t.q;
+    if(a.ccy==="ARS"){var m=mepSer?pxOn(mepSer,t.d):null;if(m==null){m=mepNow;st.approx=true;}if(!m){st.noPx++;return;}v/=m;}
+    var k=t.d+"|"+t.a;agg[k]=(agg[k]||0)+(t.t==="buy"?v:-v);
+  });
+  S.flows=S.flows.filter(function(f){return !f.est;}); // los aportes estimados anteriores se descartan siempre
+  if(!st.realFlows){
+    Object.keys(agg).sort().forEach(function(k){
+      if(Math.abs(agg[k])<0.005)return;
+      var c=k.indexOf("|");S.flows.push({id:nextId(),d:k.slice(0,c),a:k.slice(c+1),amt:r2(agg[k]),est:1});st.flows++;
+    });
+  }
+  return st;
+}
 function rebuildHistory(){
   if(hist.run)return;
   var cb=document.getElementById("h-real"),real=!!(cb&&cb.checked),sig=histSig();
+  var eb=document.getElementById("h-est"),est=!!(eb&&eb.checked);
   // sin movimientos nuevos y sin activos que hayan fallado, no hay nada que volver a pedir
   var failed=S.hist&&Object.keys(S.hist.assets||{}).some(function(s){return !S.hist.assets[s].ok;});
-  if(S.hist&&S.hist.sig===sig&&!failed&&!real){histProg("Ya está al día con tus movimientos actuales.");return;}
-  var days=histDays(!S.hist||S.hist.sig!==sig,real);
+  if(S.hist&&S.hist.sig===sig&&!failed&&!real&&!est){histProg("Ya está al día con tus movimientos actuales.");return;}
+  var days=histDays(!S.hist||S.hist.sig!==sig||est,real);
   if(!days.length){histProg("No falta ningún día: el historial ya está completo.");return;}
   var from=days[0],last=days[days.length-1],key=(S.set.twelvedata||"").trim();
   var firstTx={};S.tx.forEach(function(t){if(t.d<=last&&(!firstTx[t.s]||t.d<firstTx[t.s]))firstTx[t.s]=t.d;});
@@ -395,6 +420,7 @@ function rebuildHistory(){
   });
   chain.then(function(){
     histProg("Calculando…");
+    var estRes=est?estimateCosts(series,mepSer,mep()):null;
     var txs=S.tx.slice().sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.id-b.id;}),qty={},ti=0,made=0,skip={},approx=false,mepNow=mep();
     days.forEach(function(d){
       var ex=S.snaps[d],mine=!!(ex&&ex.r);
@@ -420,13 +446,16 @@ function rebuildHistory(){
       Object.keys(b).forEach(function(x){sn.b[x]=r2(b[x]);});
       S.snaps[d]=sn;made++;
     });
-    S.hist={d:today(),sig:sig,made:made,skip:skip,approx:approx,assets:res};
-    hist.run=false;histProg("");save();render();
+    if(estRes&&estRes.approx)approx=true;
+    S.hist={d:today(),sig:sig,made:made,skip:skip,approx:approx,assets:res,est:estRes};
+    hist.run=false;histProg("");snapshot();save();render();
   });
 }
 function rebuildHtml(){
   var h='<div class="card"><h2>Historial</h2><p class="small muted" style="margin:6px 0 12px">Arma las fotos diarias desde tu primer movimiento, con los precios de cierre de cada día. Si cambiaste movimientos desde la última vez, rehace las fotos estimadas. Los días que guardó la app al abrirse no se tocan.</p>';
   h+='<label class="small" style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input type="checkbox" id="h-real" style="width:20px;min-height:20px"'+(hist.run?" disabled":"")+'> Reemplazar también esos días guardados (antes de hoy)</label>';
+  h+='<label class="small" style="display:flex;gap:10px;align-items:center;margin-bottom:6px"><input type="checkbox" id="h-est" style="width:20px;min-height:20px"'+(hist.run?" disabled":"")+(!S.flows.some(function(f){return !f.est;})?" checked":"")+'> Estimar también precios de compra y aportes</label>';
+  h+='<p class="tiny muted" style="margin:0 0 12px">Usa el cierre del día de cada compra. Es una aproximación: no incluye comisiones ni el precio real de ejecución. No toca aportes que cargaste vos.</p>';
   h+='<button class="btn" id="h-run" type="button"'+(hist.run?" disabled":"")+'>'+(hist.run?"Reconstruyendo…":"Reconstruir historial")+'</button>';
   h+='<div class="msg muted" id="h-prog" role="status" style="margin-top:8px">'+esc(hist.prog)+"</div>";
   var r=S.hist;
@@ -439,6 +468,8 @@ function rebuildHtml(){
       (x.notes||[]).forEach(function(n){h+='<div class="tiny muted">'+esc(n)+"</div>";});
       h+="</div></div>";
     });
+    var es=r.est;
+    if(es)h+='<div class="banner" style="margin-top:10px">Estimado: precio de '+es.tx+' compra(s)'+(es.realFlows?". Tenés aportes cargados a mano, así que no se crearon aportes estimados.":" y "+es.flows+" aporte(s)/retiro(s) por día y broker.")+(es.noPx?" "+es.noPx+" movimiento(s) sin precio de ese día quedaron afuera.":"")+" Los valores manuales (copy trading) no entran en la estimación.</div>";
     if(sk.length)h+='<div class="banner" style="margin-top:10px">Días sin crear porque faltaba el precio de: '+sk.map(function(s){return esc(s)+" ("+r.skip[s]+")";}).join(", ")+". No se inventan valores: esos días quedan vacíos.</div>";
     if(r.approx)h+='<div class="banner" style="margin-top:10px">No se pudo obtener el dólar MEP histórico: los CEDEARs se pasaron a USD con el MEP actual, así que esos valores son aproximados.</div>';
   }
@@ -458,7 +489,7 @@ function vRes(){
   var dayPct=t.dayBase?t.day/t.dayBase*100:null;
   var h='<div class="card"><div class="muted small">Total en USD</div><div class="big num">'+usd(t.total)+'</div>';
   h+='<div class="row small" style="margin-top:8px"><span class="'+cls(t.day)+' num">Hoy '+(t.dayBase?usd(t.day)+" ("+pct(dayPct,true)+")":"—")+'</span>';
-  if(perf!=null)h+='<span class="'+cls(perf)+' num">Ganancia total '+usd(perf)+"</span>";
+  if(perf!=null)h+='<span class="'+cls(perf)+' num">Ganancia total'+(flowsEst()?" (est.)":"")+" "+usd(perf)+"</span>";
   h+="</div>";
   if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
   h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
@@ -549,7 +580,7 @@ function describeTx(t){
 }
 function histHtml(){
   var all=S.tx.map(function(t){return {id:t.id,d:t.d,kind:"tx",t:t.t,q:t.q,p:t.p,s:t.s,a:t.a,key:"tx"+t.id};})
-    .concat(S.flows.map(function(f){return {id:f.id,d:f.d,kind:"flow",amt:f.amt,a:f.a,key:"fl"+f.id};}))
+    .concat(S.flows.filter(function(f){return !f.est;}).map(function(f){return {id:f.id,d:f.d,kind:"flow",amt:f.amt,a:f.a,key:"fl"+f.id};}))
     .sort(function(a,b){return a.d<b.d?1:a.d>b.d?-1:b.id-a.id;}).slice(0,25);
   if(!all.length)return '<p class="muted small">Sin movimientos todavía.</p>';
   return all.map(function(x){
@@ -578,8 +609,8 @@ function vSta(){
   var flows=netFlows();
   h+='<div class="card"><h2>Rendimiento</h2><div class="legend" style="margin-top:8px">';
   h+='<div class="row small"><span class="muted">Días registrados</span><span class="num">'+keys.length+"</span></div>";
-  h+='<div class="row small"><span class="muted">Aportes netos registrados</span><span class="num">'+(S.flows.length?usd(flows):"sin cargar")+"</span></div>";
-  if(S.flows.length){var g=t.total-flows;h+='<div class="row small"><span class="muted">Ganancia total (valor − aportes)</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
+  h+='<div class="row small"><span class="muted">Aportes netos '+(flowsEst()?"(estimados)":"registrados")+'</span><span class="num">'+(S.flows.length?usd(flows):"sin cargar")+"</span></div>";
+  if(S.flows.length){var g=t.total-flows;h+='<div class="row small"><span class="muted">Ganancia total'+(flowsEst()?" (estimada)":"")+' (valor − aportes)</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
   if(best)h+='<div class="row small"><span class="muted">Mejor día</span><span class="num up">'+pct(best.r,true)+" · "+esc(best.d.slice(5))+"</span></div>";
   if(worst)h+='<div class="row small"><span class="muted">Peor día</span><span class="num down">'+pct(worst.r,true)+" · "+esc(worst.d.slice(5))+"</span></div>";
   if(keys.length>1)h+='<div class="row small"><span class="muted">Mayor caída desde un máximo</span><span class="num down">'+pct(dd*100)+"</span></div>";
@@ -661,7 +692,10 @@ function submitMov(){
   }
   if(!s)return bad("Falta el símbolo del activo.");
   var ex=S.assets[s];
-  if(ex&&ex.kind!==kind&&op!=="price"){kind=ex.kind;}
+  if(ex&&ex.kind!==kind&&op!=="price"){
+    // el formulario ya trae el tipo guardado del símbolo, así que si difiere es un cambio a propósito (símbolo mal clasificado): se reinicia el precio para volver a buscarlo
+    ex.kind=kind;ex.ccy=kind==="cedear"?"ARS":"USD";ex.price=null;ex.prev=null;ex.ts=null;ex.src=null;
+  }
   if(!ex)S.assets[s]={kind:kind,ccy:kind==="cedear"?"ARS":"USD",price:null,prev:null,ts:null,src:null};
   var asset=S.assets[s];
   if(kind==="cash"){asset.price=1;}
