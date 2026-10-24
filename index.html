@@ -500,7 +500,7 @@ function vRes(){
 function chartCard(){
   var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series;
   if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
-  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0):s.t};});
+  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0):s.t,f:s.f||0};});
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
@@ -525,7 +525,9 @@ function chartCard(){
     h+='<text x="'+pl+'" y="'+(H-4)+'">'+esc(pts[0].d.slice(5))+'</text><text x="'+(W-pr)+'" y="'+(H-4)+'" text-anchor="end">'+esc(pts[pts.length-1].d.slice(5))+"</text>";
     h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+usd(max-padv,0)+'</text></svg>';
     var ch=last-first;
-    h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(first?pct(ch/Math.abs(first)*100,true):"—")+")</span></div>";
+    // la ganancia arranca cerca de cero: su % se calcula sobre lo aportado, no sobre el primer punto
+    var base=ser==="gan"?pts[pts.length-1].f:Math.abs(first);
+    h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(base>0?pct(ch/base*100,true):"—")+")</span></div>";
     if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
   }
   return h+"</div>";
