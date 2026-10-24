@@ -130,7 +130,7 @@ var memOnly=false, tab="res", msg="", prefill=null, detail=null, confirmKey=null
 var cloud={ready:false,user:null,sync:"",bad:false,msg:""};
 var opened=false, gateMode="load", gateText="Cargando sesión…";
 
-function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false},ui:{range:"30",series:"val"},hist:null,seq:1};}
+function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false,divTax:0.3},ui:{range:"30",series:"val"},hist:null,seq:1};}
 function load(){
   try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r),b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}return o;}}catch(e){memOnly=true;}
   return blank();
@@ -202,6 +202,26 @@ function copyLast(s){var v=(S.assets[s]||{}).vals||{},ks=Object.keys(v);S.tx.for
 function copyTraders(){return Object.keys(S.assets).filter(function(s){return S.assets[s].kind==="copy";}).sort();}
 // valor de la cuotaparte para cada día desde el primer dato hasta hoy (se mantiene el último cargado)
 function fillNav(nav){var ks=Object.keys(nav||{}).sort(),out={},cur=null;if(!ks.length)return out;for(var d=ks[0],end=today();d<=end;d=addDays(d,1)){if(nav[d]!=null)cur=nav[d];out[d]=cur;}return out;}
+
+/* ---------- dividendos (estimados) ----------
+   Por cada pago de una acción/ETF de EE.UU.: monto por acción × acciones que tenías antes de la fecha ex-dividendo
+   en cada broker × (1 − retención). Se suman a la ganancia, no al valor ni a los aportes. */
+function divTax(){var t=S.set.divTax;return t>=0&&t<1?t:0.3;}
+function divEvents(){
+  var tax=divTax(),end=today(),out=[];
+  Object.keys(S.assets).forEach(function(s){
+    var a=S.assets[s];if(a.kind!=="us"||!a.divs)return;
+    a.divs.forEach(function(v){
+      if(v.d>end)return;
+      var q={};S.tx.forEach(function(t){if(t.s===s&&t.d<v.d)q[t.a]=(q[t.a]||0)+(t.t==="buy"?t.q:-t.q);});
+      Object.keys(q).forEach(function(b){if(q[b]>1e-9)out.push({d:v.d,a:b,s:s,usd:v.a*q[b]*(1-tax)});});
+    });
+  });
+  return out.sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;});
+}
+function divSum(ev,f){var t=0;ev.forEach(function(e){if(!f||f(e))t+=e.usd;});return t;}
+// con aportes reales cargados a mano, un dividendo reinvertido ya está en el valor: sumarlo lo contaría dos veces
+function divIncluded(){return !S.flows.some(function(f){return !f.est;});}
 
 function flowsEst(){return S.flows.length>0&&S.flows.every(function(f){return f.est;});}
 function netFlows(upTo){var s=0;S.flows.forEach(function(f){if(!upTo||f.d<=upTo)s+=f.amt;});return s;}
@@ -338,6 +358,13 @@ function histTwelve(s,from,key){
     return {px:px,notes:[]};
   });
 }
+function histDivs(s,from,key){
+  return getJson("https://api.twelvedata.com/dividends?symbol="+encodeURIComponent(s)+"&start_date="+from+"&apikey="+encodeURIComponent(key),20000).then(function(j){
+    if(!j||j.status==="error"||!Array.isArray(j.dividends)){var e=new Error(j&&j.message?String(j.message).replace(/\*\*/g,"").split(". ")[0]:"sin datos");e.code=j&&j.code;throw e;}
+    return j.dividends.filter(function(v){return v&&v.ex_date&&Number(v.amount)>0;}).map(function(v){return {d:String(v.ex_date).slice(0,10),a:Number(v.amount)};})
+      .sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;});
+  });
+}
 function histKraken(s){
   var map={BTC:"XBT",DOGE:"XDG"};
   return getJson("https://api.kraken.com/0/public/OHLC?pair="+(map[s]||s)+"USD&interval=1440",20000).then(function(j){
@@ -412,8 +439,10 @@ function rebuildHistory(){
   var eb=document.getElementById("h-est"),est=!!(eb&&eb.checked);
   // sin movimientos nuevos y sin activos que hayan fallado, no hay nada que volver a pedir
   var failed=S.hist&&Object.keys(S.hist.assets||{}).some(function(s){return !S.hist.assets[s].ok;});
-  if(S.hist&&S.hist.sig===sig&&!failed&&!real&&!est){histProg("Ya está al día con tus movimientos actuales.");return;}
-  var days=histDays(!S.hist||S.hist.sig!==sig||est,real);
+  // acciones/ETF de EE.UU. a los que todavía no se les pidieron los dividendos (si fallaron, se reintenta una vez por día)
+  var needDiv=!!(S.set.twelvedata||"").trim()&&S.tx.some(function(t){var a=S.assets[t.s];return a&&a.kind==="us"&&!a.divs&&a.divsErr!==today();});
+  if(S.hist&&S.hist.sig===sig&&!failed&&!real&&!est&&!needDiv){histProg("Ya está al día con tus movimientos actuales.");return;}
+  var days=histDays(!S.hist||S.hist.sig!==sig||est||needDiv,real);
   if(!days.length){histProg("No falta ningún día: el historial ya está completo.");return;}
   var from=days[0],last=days[days.length-1],key=(S.set.twelvedata||"").trim();
   var firstTx={};S.tx.forEach(function(t){if(t.d<=last&&(!firstTx[t.s]||t.d<firstTx[t.s]))firstTx[t.s]=t.d;});
@@ -423,6 +452,14 @@ function rebuildHistory(){
     return (w>0?(histProg(step+": esperando el límite de Twelve Data…"),sleep(w)):Promise.resolve()).then(function(){tdLast=Date.now();});
   }
   function is429(e){return e&&(e.code===429||/429/.test(e.message||""));}
+  // pedido a Twelve Data respetando el límite por minuto; ante un 429 espera 60 s y reintenta una vez
+  function tdCall(step,what,fn){
+    return tdWait(step).then(function(){histProg(step+" (Twelve Data, "+what+")…");return fn();}).catch(function(e){
+      if(!is429(e))throw e;
+      histProg(step+": límite de Twelve Data, espero 60 s…");
+      return sleep(60000).then(function(){tdLast=Date.now();return fn();});
+    });
+  }
   hist.run=true;histProg("Empezando…");if(tab==="aju")render();
   var chain=Promise.resolve();
   if(list.some(function(s){return (S.assets[s]||{}).kind==="cedear";}))
@@ -437,11 +474,7 @@ function rebuildHistory(){
       else if(a.kind==="cedear"){histProg(step+" (data912)…");job=histCedear(s);}
       else{
         if(!key){res[s]={ok:false,why:"falta la clave de Twelve Data"};return;}
-        job=tdWait(step).then(function(){histProg(step+" (Twelve Data)…");return histTwelve(s,from,key);}).catch(function(e){
-          if(!is429(e))throw e;
-          histProg(step+": límite de Twelve Data, espero 60 s…");
-          return sleep(60000).then(function(){tdLast=Date.now();return histTwelve(s,from,key);});
-        });
+        job=tdCall(step,"precios",function(){return histTwelve(s,from,key);});
       }
       return job.then(function(r){
         var ks=Object.keys(r.px).sort();
@@ -450,6 +483,11 @@ function rebuildHistory(){
         var notes=r.notes.slice(0,4);
         if(ks[0]>firstTx[s])notes.unshift("hay precios recién desde "+ks[0]);
         res[s]={ok:true,src:{crypto:"Kraken",cedear:"data912"}[a.kind]||"Twelve Data",notes:notes};
+        if(a.kind!=="us")return;
+        // dividendos: si fallan, el activo sigue bien y queda anotado; los que ya había se conservan
+        return tdCall(step,"dividendos",function(){return histDivs(s,firstTx[s],key);}).then(function(dv){
+          a.divs=dv;notes.push(dv.length?dv.length+" dividendo(s) desde "+dv[0].d:"sin dividendos en el período");
+        },function(e){a.divsErr=today();notes.push("dividendos: no se pudieron obtener ("+((e&&e.message)||"error")+")");});
       },function(e){res[s]={ok:false,why:(e&&e.message)||"error"};});
     });
   });
@@ -520,12 +558,13 @@ function vRes(){
   if(!ps.length){
     return '<div class="card empty"><h2>Todavía no hay posiciones</h2><p class="muted small">Cargá lo que tenés en cada broker desde <b>Mover</b>: elegí el broker, “Compra”, el símbolo y la cantidad. El precio promedio es opcional, pero con él se calcula tu ganancia.</p><button class="btn" data-go="mov" type="button">Cargar mi primera posición</button></div>';
   }
-  var flows=netFlows(),perf=S.flows.length?t.total-flows:null;
+  var dvAll=divSum(divEvents()),dv=divIncluded()?dvAll:0,flows=netFlows(),perf=S.flows.length?t.total-flows+dv:null;
   var dayPct=t.dayBase?t.day/t.dayBase*100:null;
   var h='<div class="card"><div class="muted small">Total en USD</div><div class="big num">'+usd(t.total)+'</div>';
   h+='<div class="row small" style="margin-top:8px"><span class="'+cls(t.day)+' num">Hoy '+(t.dayBase?usd(t.day)+" ("+pct(dayPct,true)+")":"—")+'</span>';
   if(perf!=null)h+='<span class="'+cls(perf)+' num">Ganancia total'+(flowsEst()?" (est.)":"")+" "+usd(perf)+"</span>";
   h+="</div>";
+  if(dvAll>0)h+='<div class="row small" style="margin-top:4px"><span class="muted">'+(dv?"Incluye dividendos (est.)":"Dividendos (est., no sumados: cargaste aportes reales)")+'</span><span class="num up">'+usd(dvAll)+"</span></div>";
   if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
   h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
   h+=chartCard();
@@ -535,7 +574,9 @@ function vRes(){
 function chartCard(){
   var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series;
   if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
-  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0):s.t,f:s.f||0};});
+  // la ganancia suma los dividendos cobrados hasta cada día
+  var ev=ser==="gan"&&divIncluded()?divEvents():[];
+  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
@@ -611,7 +652,13 @@ function vDetail(){
   if(p){
     var avg=p.known&&p.c>0?p.c/p.q:null;
     h+='<div class="legend" style="margin-top:8px">'+r("Cantidad",qtyFmt(p.q))+r("Precio actual",pxHtml(p))
-      +(avg!=null?r("Precio promedio de compra",as.ccy==="ARS"?ars(avg):usd(avg,avg<10?4:2)):"")+r("Valor",usd(p.val))+(p.pnlPct!=null?r("Ganancia",pnlHtml(p)):"")+"</div>";
+      +(avg!=null?r("Precio promedio de compra",as.ccy==="ARS"?ars(avg):usd(avg,avg<10?4:2)):"")+r("Valor",usd(p.val))+(p.pnlPct!=null?r("Ganancia",pnlHtml(p)):"");
+    var dvp=divSum(divEvents(),function(e){return e.a===a&&e.s===s;});
+    if(dvp>0){
+      h+=r("Dividendos cobrados (est.)",'<span class="up">'+usd(dvp)+"</span>");
+      if(p.pnl!=null){var gd=p.pnl+dvp,cost=p.val-p.pnl;h+=r("Ganancia con dividendos",'<span class="'+cls(gd)+'">'+usd(gd)+(cost>0?" ("+pct(gd/cost*100,true)+")":"")+"</span>");}
+    }
+    h+="</div>";
   }else h+='<p class="muted small" style="margin:8px 0 0">Ya no tenés esta posición.</p>';
   h+="</div>";
   h+='<div class="card"><h2>Operaciones ('+txs.length+')</h2><div class="msg '+(/^No se puede/.test(msg)?"down":"up")+'" role="status" style="margin-top:6px">'+esc(msg)+'</div><div>';
@@ -696,7 +743,9 @@ function vSta(){
   h+='<div class="card"><h2>Rendimiento</h2><div class="legend" style="margin-top:8px">';
   h+='<div class="row small"><span class="muted">Días registrados</span><span class="num">'+keys.length+"</span></div>";
   h+='<div class="row small"><span class="muted">Aportes netos '+(flowsEst()?"(estimados)":"registrados")+'</span><span class="num">'+(S.flows.length?usd(flows):"sin cargar")+"</span></div>";
-  if(S.flows.length){var g=t.total-flows;h+='<div class="row small"><span class="muted">Ganancia total'+(flowsEst()?" (estimada)":"")+' (valor − aportes)</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
+  var dvAll=divSum(divEvents()),dv=divIncluded()?dvAll:0;
+  if(dvAll>0)h+='<div class="row small"><span class="muted">Dividendos cobrados (est., neto de '+Math.round(divTax()*100)+'% de retención)'+(dv?"":", no sumados")+'</span><span class="num up">'+usd(dvAll)+"</span></div>";
+  if(S.flows.length){var g=t.total-flows+dv;h+='<div class="row small"><span class="muted">Ganancia total'+(flowsEst()?" (estimada)":"")+(dv?" (valor − aportes + dividendos)":" (valor − aportes)")+'</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
   if(best)h+='<div class="row small"><span class="muted">Mejor día</span><span class="num up">'+pct(best.r,true)+" · "+esc(best.d.slice(5))+"</span></div>";
   if(worst)h+='<div class="row small"><span class="muted">Peor día</span><span class="num down">'+pct(worst.r,true)+" · "+esc(worst.d.slice(5))+"</span></div>";
   if(keys.length>1)h+='<div class="row small"><span class="muted">Mayor caída desde un máximo</span><span class="num down">'+pct(dd*100)+"</span></div>";
@@ -724,6 +773,7 @@ function vAju(){
   var h=cloudHtml()+'<div class="card"><h2>Precios automáticos</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">';
   h+='<div class="field"><label for="s-fh">Clave de Finnhub (gratis, para acciones y ETF de EE.UU.)</label><input id="s-fh" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.finnhub)+'" placeholder="Pegá tu clave"></div>';
   h+='<div class="field"><label for="s-td">Clave de Twelve Data (gratis, para reconstruir el historial de acciones y ETF)</label><input id="s-td" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.twelvedata||"")+'" placeholder="Pegá tu clave"></div>';
+  h+='<div class="field"><label for="s-tax">Retención sobre dividendos de EE.UU. (%)</label><input id="s-tax" inputmode="decimal" value="'+Math.round(divTax()*1000)/10+'" placeholder="30"></div>';
   h+='<div class="field"><label for="s-mep">Dólar MEP (AR$ por USD)</label><input id="s-mep" inputmode="decimal" value="'+(S.set.mep||"")+'" placeholder="Se completa solo"></div>';
   h+='<label class="small" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="s-mm" style="width:20px;min-height:20px"'+(S.set.mepManual?" checked":"")+'> Usar mi valor y no actualizarlo solo</label>';
   h+='<button class="btn" id="s-save" type="button">Guardar</button><div class="msg" id="s-msg" role="status"></div></div>';
@@ -884,6 +934,9 @@ document.addEventListener("click",function(e){
   if(el.id==="s-save"){
     S.set.finnhub=val("s-fh").trim();
     S.set.twelvedata=val("s-td").trim();
+    var tx=parseNum(val("s-tax"));
+    if(!(tx>=0&&tx<100)){say("s-msg","La retención tiene que ser un porcentaje entre 0 y 99.",true);return;}
+    S.set.divTax=tx/100;
     var m=parseNum(val("s-mep"));S.set.mepManual=document.getElementById("s-mm").checked;
     if(m>0)S.set.mep=m;else if(S.set.mepManual){say("s-msg","Poné un valor de dólar MEP o desmarcá la casilla.",true);return;}
     save();say("s-msg","Guardado. Actualizando precios…");refreshPrices();return;
