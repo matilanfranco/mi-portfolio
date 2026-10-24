@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Portfolio">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#1B6B52">
+<style>:root{color-scheme:light dark}html{padding-top:env(safe-area-inset-top,0px)}body{margin:0}</style>
+<title>Mi Portfolio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --bg:#F2F4F0;--surface:#FFFFFF;--surface2:#E8ECE6;--fg:#141A16;--muted:#5B665F;--line:#D8DED6;
+  --accent:#1B6B52;--accent-fg:#FFFFFF;--up:#17803D;--down:#B4390F;--warn:#9A6A00;
+  --c-us:#1B6B52;--c-crypto:#C98A12;--c-cedear:#2F6DB5;--c-cash:#8A948D;--c-manual:#8456B8;
+  --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --serif:"Fraunces",Georgia,"Times New Roman",serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0E1411;--surface:#161E19;--surface2:#1E2823;--fg:#E8EEE9;--muted:#94A199;--line:#2A362F;
+  --accent:#4FC39A;--accent-fg:#0E1411;--up:#4ADE80;--down:#FF8A5C;--warn:#E3B341;
+  --c-us:#4FC39A;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0E1411;--surface:#161E19;--surface2:#1E2823;--fg:#E8EEE9;--muted:#94A199;--line:#2A362F;
+  --accent:#4FC39A;--accent-fg:#0E1411;--up:#4ADE80;--down:#FF8A5C;--warn:#E3B341;
+  --c-us:#4FC39A;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.4;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:16px 96px;-webkit-text-size-adjust:100%}
+.wrap{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:16px;min-width:0}
+h1,h2,h3{margin:0;font-weight:600}
+h2{font-size:15px}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.up{color:var(--up)}.down{color:var(--down)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0}
+.row>*{min-width:0}
+.big{font-family:var(--serif);font-size:40px;line-height:1.05;letter-spacing:-.01em;font-weight:600}
+.small{font-size:13px}
+.tiny{font-size:12px}
+.hdr{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.hdr .title{font-family:var(--serif);font-size:20px;font-weight:600}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.btn{background:var(--accent);color:var(--accent-fg);border:0;border-radius:10px;padding:11px 16px;font-weight:600;min-height:44px}
+.btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.btn.sm{padding:6px 12px;min-height:34px;font-size:13px}
+.btn.danger{background:var(--down);color:#fff}
+.btn:focus-visible,.tab:focus-visible,.chip:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.pos:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field label{font-size:13px;color:var(--muted)}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%;min-width:0}
+textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:380px){.grid2{grid-template-columns:1fr}}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 12px;font-size:13px;color:var(--muted)}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);
+  display:flex;justify-content:center;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));z-index:5}
+nav .in{display:flex;width:100%;max-width:560px;gap:2px}
+.tab{flex:1;background:none;border:0;padding:8px 2px;border-radius:10px;font-size:12px;color:var(--muted);min-height:44px}
+.tab[aria-selected="true"]{color:var(--accent);font-weight:600;background:var(--surface2)}
+.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--surface2)}
+.bar>i{display:block;height:100%}
+.legend{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
+.pos{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 0;border-top:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left}
+.pos:first-of-type{border-top:0}
+.pos .sym{font-weight:600}
+.status{font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.pill.ok{color:var(--up)}.pill.bad{color:var(--down)}
+.banner{background:var(--surface2);border-left:3px solid var(--warn);border-radius:8px;padding:10px 12px;font-size:13px}
+.msg{font-size:13px;min-height:18px}
+.hist{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.hist:first-of-type{border-top:0}
+svg text{fill:var(--muted);font-size:10px;font-family:var(--sans)}
+.empty{text-align:center;padding:28px 12px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl td,.tbl th{padding:7px 0;border-top:1px solid var(--line);text-align:right}
+.tbl td:first-child,.tbl th:first-child{text-align:left}
+.tbl th{font-weight:500;color:var(--muted);border-top:0}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:no-preference){.btn{transition:opacity .15s}.btn:active{opacity:.8}}
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr"><div class="title">Mi Portfolio</div><button class="btn ghost sm" id="refresh" type="button">Actualizar precios</button></div>
+  <main id="view"></main>
+</div>
+<nav aria-label="Secciones"><div class="in" role="tablist" id="tabs"></div></nav>
+
+<script>
+(function(){
+"use strict";
+var KEY="mi-portfolio-v1";
+var KINDS={us:"Acción / ETF (USD)",crypto:"Cripto (USD)",cedear:"CEDEAR (ARS)",cash:"Efectivo (USD)",manual:"Valor manual (USD)"};
+var CATS={us:"Acciones y ETF",crypto:"Cripto",cedear:"CEDEARs",cash:"Efectivo",manual:"Otros (copy trading)"};
+var CATVAR={us:"--c-us",crypto:"--c-crypto",cedear:"--c-cedear",cash:"--c-cash",manual:"--c-manual"};
+var OPS={buy:"Compra",sell:"Venta",set:"Fijar cantidad",price:"Actualizar precio / valor",dep:"Aporte de dinero",wd:"Retiro de dinero"};
+var TABS=[["res","Resumen"],["bro","Brokers"],["mov","Mover"],["sta","Stats"],["aju","Ajustes"]];
+
+var memOnly=false, tab="res", msg="", prefill=null, confirmKey=null, refreshing=false, lastRefresh=null, srcStatus={};
+
+function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",mep:null,mepManual:false},ui:{range:"30",series:"val"},seq:1};}
+function load(){
+  try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r),b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}return o;}}catch(e){memOnly=true;}
+  return blank();
+}
+var S=load();
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){memOnly=true;}}
+
+/* ---------- utilidades ---------- */
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function today(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function usd(n,dec){if(n==null||!isFinite(n))return "—";var d=dec==null?(Math.abs(n)>=1000?0:2):dec;return (n<0?"-":"")+"$"+Math.abs(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});}
+function ars(n){if(n==null||!isFinite(n))return "—";return "AR$ "+n.toLocaleString("es-AR",{maximumFractionDigits:2});}
+function pct(n,sign){if(n==null||!isFinite(n))return "—";return (sign&&n>0?"+":"")+n.toFixed(2)+"%";}
+function qtyFmt(q){return q.toLocaleString("en-US",{maximumFractionDigits:8});}
+function cls(n){return n>0?"up":(n<0?"down":"muted");}
+function nextId(){return S.seq++;}
+function parseNum(v){if(v==null)return NaN;var s=String(v).trim().replace(/\s/g,"");if(!s)return NaN;if(s.indexOf(",")>-1&&s.indexOf(".")>-1){s=s.replace(/\./g,"").replace(",",".");}else{s=s.replace(",",".");}return Number(s);}
+function ago(ts){if(!ts)return "nunca";var m=Math.round((Date.now()-ts)/60000);if(m<1)return "recién";if(m<60)return "hace "+m+" min";var h=Math.round(m/60);return h<24?"hace "+h+" h":"hace "+Math.round(h/24)+" d";}
+
+/* ---------- cálculo ---------- */
+function mep(){return S.set.mep>0?S.set.mep:null;}
+function toUsd(a,px){if(px==null)return null;if(a.ccy==="ARS"){var m=mep();return m?px/m:null;}return px;}
+function positions(){
+  var m={},txs=S.tx.slice().sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.id-b.id;});
+  txs.forEach(function(t){
+    var k=t.a+"|"+t.s,p=m[k]||(m[k]={a:t.a,s:t.s,q:0,c:0,known:true});
+    if(t.t==="buy"){p.q+=t.q;if(t.p==null)p.known=false;else p.c+=t.q*t.p;}
+    else{var avg=p.q>0?p.c/p.q:0;p.c-=avg*t.q;p.q-=t.q;}
+  });
+  var out=[];
+  Object.keys(m).forEach(function(k){var p=m[k];if(p.q>1e-9){var a=S.assets[p.s]||{kind:"us",ccy:"USD"};p.asset=a;
+    p.val=toUsd(a,a.price==null?null:a.price*p.q);
+    p.prevVal=a.prev==null?null:toUsd(a,a.prev*p.q);
+    p.day=(p.val!=null&&p.prevVal!=null)?p.val-p.prevVal:null;
+    p.dayPct=(p.day!=null&&p.prevVal)?p.day/p.prevVal*100:null;
+    if(p.known&&p.c>0&&a.price!=null){var costU=toUsd(a,p.c);p.pnl=p.val!=null&&costU!=null?p.val-costU:null;p.pnlPct=(a.price*p.q-p.c)/p.c*100;}
+    out.push(p);}});
+  return out;
+}
+function netFlows(upTo){var s=0;S.flows.forEach(function(f){if(!upTo||f.d<=upTo)s+=f.amt;});return s;}
+function totals(ps){
+  var t={total:0,day:0,dayBase:0,missing:0,byAcct:{},byCat:{},bySym:{}};
+  ps.forEach(function(p){
+    if(p.val==null){t.missing++;return;}
+    t.total+=p.val;
+    t.byAcct[p.a]=(t.byAcct[p.a]||0)+p.val;
+    t.byCat[p.asset.kind]=(t.byCat[p.asset.kind]||0)+p.val;
+    var b=t.bySym[p.s]||(t.bySym[p.s]={s:p.s,val:0,q:0,cost:0,costKnown:true,day:0,hasDay:false,kind:p.asset.kind});
+    b.val+=p.val;b.q+=p.q;
+    if(p.pnl!=null){b.cost+=p.val-p.pnl;}else b.costKnown=false;
+    if(p.day!=null){b.day+=p.day;b.hasDay=true;t.day+=p.day;t.dayBase+=p.prevVal;}
+  });
+  return t;
+}
+function snapshot(){
+  var ps=positions(),t=totals(ps);
+  if(t.total<=0)return;
+  var d=today();
+  S.snaps[d]={t:Math.round(t.total*100)/100,f:Math.round(netFlows(d)*100)/100,b:{}};
+  Object.keys(t.byAcct).forEach(function(a){S.snaps[d].b[a]=Math.round(t.byAcct[a]*100)/100;});
+  save();
+}
+
+/* ---------- precios ---------- */
+function getJson(url,ms){
+  var c=typeof AbortController!=="undefined"?new AbortController():null,t=setTimeout(function(){if(c)c.abort();},ms||8000);
+  return fetch(url,c?{signal:c.signal}:{}).then(function(r){clearTimeout(t);if(!r.ok)throw new Error("HTTP "+r.status);return r.json();},function(e){clearTimeout(t);throw e;});
+}
+function setPrice(sym,px,prev,src){
+  var a=S.assets[sym];if(!a||!(px>0))return false;
+  a.price=px;if(prev>0)a.prev=prev;a.ts=Date.now();a.src=src;return true;
+}
+function listFrom(x){if(Array.isArray(x))return x;if(x&&Array.isArray(x.data))return x.data;if(x&&Array.isArray(x.results))return x.results;return [];}
+function findRow(rows,sym){
+  sym=sym.toUpperCase();
+  for(var i=0;i<rows.length;i++){var r=rows[i],s=String(r.symbol||r.ticker||r.s||"").toUpperCase();if(s===sym)return r;}
+  return null;
+}
+function rowPrice(r){var v=r.c!=null?r.c:(r.last!=null?r.last:(r.price!=null?r.price:r.close));return Number(v);}
+function rowPrev(r,px){
+  if(r.pct_change!=null&&isFinite(Number(r.pct_change)))return px/(1+Number(r.pct_change)/100);
+  if(r.previous_close!=null)return Number(r.previous_close);
+  if(r.pc!=null)return Number(r.pc);
+  return null;
+}
+function syms(kind){return Object.keys(S.assets).filter(function(s){return S.assets[s].kind===kind&&hasPos(s);});}
+function hasPos(s){return S.tx.some(function(t){return t.s===s;});}
+
+function refreshPrices(){
+  if(refreshing)return Promise.resolve();
+  refreshing=true;srcStatus={};paintStatus();
+  var jobs=[];
+  // dólar MEP
+  jobs.push(["Dólar MEP",function(){
+    if(S.set.mepManual)return Promise.resolve("manual");
+    return getJson("https://dolarapi.com/v1/dolares/bolsa").then(function(j){var v=Number(j.venta||j.compra);if(!(v>0))throw new Error("sin dato");S.set.mep=v;return "ok";});
+  }]);
+  // cripto (Kraken)
+  var cr=syms("crypto");
+  if(cr.length)jobs.push(["Cripto",function(){
+    var map={BTC:"XBT",DOGE:"XDG"},pairs=cr.map(function(s){return (map[s]||s)+"USD";});
+    return getJson("https://api.kraken.com/0/public/Ticker?pair="+pairs.join(",")).then(function(j){
+      if(j.error&&j.error.length)throw new Error(j.error[0]);
+      var res=j.result||{},n=0;
+      cr.forEach(function(s){var base=map[s]||s;
+        Object.keys(res).forEach(function(k){
+          if(k.indexOf(base)>-1&&k.indexOf("USD")>-1&&k.indexOf("USDT")<0){var r=res[k];if(setPrice(s,Number(r.c[0]),Number(r.o),"Kraken"))n++;}
+        });});
+      if(!n)throw new Error("sin datos");return "ok";});
+  }]);
+  // acciones / ETF USA
+  var us=syms("us");
+  if(us.length)jobs.push(["Acciones USA",function(){
+    var key=(S.set.finnhub||"").trim();
+    if(key){
+      return Promise.all(us.map(function(s){return getJson("https://finnhub.io/api/v1/quote?symbol="+encodeURIComponent(s)+"&token="+encodeURIComponent(key)).then(function(j){return setPrice(s,Number(j.c),Number(j.pc),"Finnhub");}).catch(function(){return false;});}))
+        .then(function(r){var n=r.filter(Boolean).length;if(!n)throw new Error("Finnhub sin datos");if(n<us.length)return "parcial "+n+"/"+us.length;return "ok";});
+    }
+    return Promise.all(["usa_stocks","usa_adrs"].map(function(e){return getJson("https://data912.com/live/"+e).then(listFrom).catch(function(){return [];});})).then(function(l){
+      var rows=l[0].concat(l[1]),n=0;
+      us.forEach(function(s){var r=findRow(rows,s);if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))n++;}});
+      if(!n)throw new Error("cargá una clave de Finnhub en Ajustes");return n<us.length?"parcial "+n+"/"+us.length:"ok";});
+  }]);
+  // CEDEARs
+  var ce=syms("cedear");
+  if(ce.length)jobs.push(["CEDEARs",function(){
+    return getJson("https://data912.com/live/arg_cedears").then(function(j){
+      var rows=listFrom(j),n=0;
+      ce.forEach(function(s){var r=findRow(rows,s);if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))n++;}});
+      if(!n)throw new Error("sin datos");return n<ce.length?"parcial "+n+"/"+ce.length:"ok";});
+  }]);
+  return Promise.all(jobs.map(function(j){
+    return j[1]().then(function(r){srcStatus[j[0]]={ok:true,t:r};},function(e){srcStatus[j[0]]={ok:false,t:(e&&e.message)||"error"};});
+  })).then(function(){
+    refreshing=false;lastRefresh=Date.now();save();snapshot();render();
+  });
+}
+function paintStatus(){var el=document.getElementById("status");if(el)el.innerHTML=statusHtml();var b=document.getElementById("refresh");if(b){b.disabled=refreshing;b.textContent=refreshing?"Actualizando…":"Actualizar precios";}}
+function statusHtml(){
+  var k=Object.keys(srcStatus);
+  var h=k.map(function(n){var s=srcStatus[n];return '<span class="pill '+(s.ok?"ok":"bad")+'">'+esc(n)+": "+esc(s.t)+"</span>";}).join("");
+  return (refreshing?'<span class="pill">Actualizando…</span>':"")+h+'<span>Últ. act.: '+ago(lastRefresh)+"</span>";
+}
+
+/* ---------- vistas ---------- */
+function pnlHtml(p){return p.pnlPct!=null?'<span class="'+cls(p.pnlPct)+'">'+pct(p.pnlPct,true)+"</span>":"";}
+function pxHtml(p){var a=p.asset;if(a.price==null)return '<span class="down">sin precio</span>';return a.ccy==="ARS"?ars(a.price):usd(a.price,a.price<10?4:2);}
+
+function vRes(){
+  var ps=positions(),t=totals(ps);
+  if(!ps.length){
+    return '<div class="card empty"><h2>Todavía no hay posiciones</h2><p class="muted small">Cargá lo que tenés en cada broker desde <b>Mover</b>: elegí el broker, “Compra”, el símbolo y la cantidad. El precio promedio es opcional, pero con él se calcula tu ganancia.</p><button class="btn" data-go="mov" type="button">Cargar mi primera posición</button></div>';
+  }
+  var flows=netFlows(),perf=S.flows.length?t.total-flows:null;
+  var dayPct=t.dayBase?t.day/t.dayBase*100:null;
+  var h='<div class="card"><div class="muted small">Total en USD</div><div class="big num">'+usd(t.total)+'</div>';
+  h+='<div class="row small" style="margin-top:8px"><span class="'+cls(t.day)+' num">Hoy '+(t.dayBase?usd(t.day)+" ("+pct(dayPct,true)+")":"—")+'</span>';
+  if(perf!=null)h+='<span class="'+cls(perf)+' num">Ganancia total '+usd(perf)+"</span>";
+  h+="</div>";
+  if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
+  h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
+  h+=chartCard();
+  h+=allocCard(t);
+  return h;
+}
+function chartCard(){
+  var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series;
+  if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
+  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0):s.t};});
+  var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
+  [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
+  h+='</div></div><div class="chips" style="margin-top:10px">';
+  [["val","Valor"],["gan","Ganancia (valor − aportes)"]].forEach(function(o){h+='<button class="chip" type="button" data-series="'+o[0]+'" aria-pressed="'+(ser===o[0])+'">'+o[1]+"</button>";});
+  h+="</div>";
+  if(pts.length<2){
+    h+='<p class="muted small" style="margin:14px 0 0">El gráfico se arma con una foto por día: cada vez que abrís la app guarda el valor de hoy. Con 2 días ya aparece la línea.</p>';
+  }else{
+    var W=320,H=140,pl=6,pr=6,pt=10,pb=18,min=Infinity,max=-Infinity;
+    pts.forEach(function(p){if(p.v<min)min=p.v;if(p.v>max)max=p.v;});
+    if(max===min){max+=1;min-=1;}
+    var padv=(max-min)*0.08;min-=padv;max+=padv;
+    function X(i){return pl+(W-pl-pr)*i/(pts.length-1);}
+    function Y(v){return pt+(H-pt-pb)*(1-(v-min)/(max-min));}
+    var d=pts.map(function(p,i){return (i?"L":"M")+X(i).toFixed(1)+" "+Y(p.v).toFixed(1);}).join(" ");
+    var area=d+" L"+X(pts.length-1).toFixed(1)+" "+(H-pb)+" L"+X(0).toFixed(1)+" "+(H-pb)+" Z";
+    var first=pts[0].v,last=pts[pts.length-1].v,col=last>=first?"var(--up)":"var(--down)";
+    h+='<svg viewBox="0 0 '+W+" "+H+'" width="100%" role="img" aria-label="Evolución del portfolio" style="margin-top:8px;display:block">';
+    h+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+(H-pb)+'" y2="'+(H-pb)+'" stroke="var(--line)"/>';
+    h+='<path d="'+area+'" fill="'+col+'" opacity=".10"/><path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2" stroke-linejoin="round"/>';
+    h+='<circle cx="'+X(pts.length-1).toFixed(1)+'" cy="'+Y(last).toFixed(1)+'" r="3.5" fill="'+col+'"/>';
+    h+='<text x="'+pl+'" y="'+(H-4)+'">'+esc(pts[0].d.slice(5))+'</text><text x="'+(W-pr)+'" y="'+(H-4)+'" text-anchor="end">'+esc(pts[pts.length-1].d.slice(5))+"</text>";
+    h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+usd(max-padv,0)+'</text></svg>';
+    var ch=last-first;
+    h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(first?pct(ch/Math.abs(first)*100,true):"—")+")</span></div>";
+    if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
+  }
+  return h+"</div>";
+}
+function allocCard(t){
+  var cats=Object.keys(t.byCat).sort(function(a,b){return t.byCat[b]-t.byCat[a];});
+  var h='<div class="card"><h2>Cómo está repartido</h2><div class="bar" style="margin-top:12px" role="img" aria-label="Reparto por tipo de activo">';
+  cats.forEach(function(c){h+='<i style="width:'+(t.byCat[c]/t.total*100).toFixed(2)+"%;background:var("+CATVAR[c]+')"></i>';});
+  h+='</div><div class="legend">';
+  cats.forEach(function(c){var w=t.byCat[c]/t.total*100;h+='<div class="row small"><span><span class="dot" style="background:var('+CATVAR[c]+')"></span>'+CATS[c]+'</span><span class="num">'+usd(t.byCat[c])+" · "+w.toFixed(1)+"%</span></div>";});
+  h+="</div>";
+  var cw=(t.byCat.crypto||0)/t.total*100;
+  h+='<p class="tiny '+(cw>10?"down":"muted")+'" style="margin:12px 0 0">Cripto: '+cw.toFixed(1)+"% del total (tu objetivo: hasta 10%).</p></div>";
+  return h;
+}
+function vBro(){
+  var ps=positions(),t=totals(ps),h="";
+  if(!ps.length)return '<div class="card empty"><h2>Sin posiciones</h2><p class="muted small">Cuando cargues movimientos, acá ves cada broker por separado.</p><button class="btn" data-go="mov" type="button">Ir a Mover</button></div>';
+  S.accounts.forEach(function(a){
+    var mine=ps.filter(function(p){return p.a===a;}).sort(function(x,y){return (y.val||0)-(x.val||0);});
+    if(!mine.length)return;
+    var v=t.byAcct[a]||0;
+    h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+'</b> <span class="muted small">'+(t.total?(v/t.total*100).toFixed(1):0)+"%</span></span></div><div style='margin-top:6px'>";
+    mine.forEach(function(p){
+      h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Editar '+esc(p.s)+' en '+esc(a)+'"><span><span class="sym">'+esc(p.s)+'</span> <span class="muted small num">'+qtyFmt(p.q)+" × "+pxHtml(p)+'</span></span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
+        +'<span class="tiny muted">'+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
+    });
+    h+="</div></div>";
+  });
+  return h+'<p class="muted tiny">Tocá una posición para cargar una compra, venta o ajuste.</p>';
+}
+function vMov(){
+  var pf=prefill||{},op=pf.op||"buy",acct=pf.a||S.accounts[0],sym=pf.s||"",kind=pf.k||"us";
+  if(pf.s&&S.assets[pf.s])kind=S.assets[pf.s].kind;
+  var h='<div class="card"><h2>Nuevo movimiento</h2><form id="mf" style="display:flex;flex-direction:column;gap:12px;margin-top:12px" novalidate>';
+  h+='<div class="grid2"><div class="field"><label for="f-op">Operación</label><select id="f-op">'+Object.keys(OPS).map(function(k){return '<option value="'+k+'"'+(k===op?" selected":"")+">"+OPS[k]+"</option>";}).join("")+'</select></div>';
+  h+='<div class="field"><label for="f-a">Broker</label><select id="f-a">'+S.accounts.map(function(a){return "<option"+(a===acct?" selected":"")+">"+esc(a)+"</option>";}).join("")+"</select></div></div>";
+  h+='<div id="f-asset"><div class="grid2"><div class="field"><label for="f-k">Tipo de activo</label><select id="f-k">'+Object.keys(KINDS).map(function(k){return '<option value="'+k+'"'+(k===kind?" selected":"")+">"+KINDS[k]+"</option>";}).join("")+'</select></div>';
+  h+='<div class="field"><label for="f-s" id="l-s">Símbolo</label><input id="f-s" list="syms" autocapitalize="characters" autocomplete="off" placeholder="Ej: VOO, BTC, NVDA" value="'+esc(sym)+'"><datalist id="syms">'+Object.keys(S.assets).map(function(s){return '<option value="'+esc(s)+'">';}).join("")+"</datalist></div></div></div>";
+  h+='<div class="grid2"><div class="field" id="w-q"><label for="f-q" id="l-q">Cantidad</label><input id="f-q" inputmode="decimal" placeholder="Ej: 3 o 0,05"></div>';
+  h+='<div class="field" id="w-p"><label for="f-p" id="l-p">Precio por unidad (opcional)</label><input id="f-p" inputmode="decimal" placeholder="Opcional"></div></div>';
+  h+='<div class="field"><label for="f-d">Fecha</label><input id="f-d" type="date" value="'+today()+'"></div>';
+  h+='<div class="msg" id="f-msg" role="status">'+esc(msg)+'</div><button class="btn" type="submit">Guardar movimiento</button></form></div>';
+  h+='<div class="card"><h2>Últimos movimientos</h2><div id="hist" style="margin-top:6px">'+histHtml()+"</div></div>";
+  return h;
+}
+function describeTx(t){
+  if(t.kind==="flow")return (t.amt>0?"Aporte ":"Retiro ")+usd(Math.abs(t.amt),0)+" · "+esc(t.a||"");
+  var a=S.assets[t.s]||{ccy:"USD"};
+  var px=t.p!=null?" a "+(a.ccy==="ARS"?ars(t.p):usd(t.p)):"";
+  return (t.t==="buy"?"Compra ":"Venta ")+qtyFmt(t.q)+" "+esc(t.s)+px+" · "+esc(t.a);
+}
+function histHtml(){
+  var all=S.tx.map(function(t){return {id:t.id,d:t.d,kind:"tx",t:t.t,q:t.q,p:t.p,s:t.s,a:t.a,key:"tx"+t.id};})
+    .concat(S.flows.map(function(f){return {id:f.id,d:f.d,kind:"flow",amt:f.amt,a:f.a,key:"fl"+f.id};}))
+    .sort(function(a,b){return a.d<b.d?1:a.d>b.d?-1:b.id-a.id;}).slice(0,25);
+  if(!all.length)return '<p class="muted small">Sin movimientos todavía.</p>';
+  return all.map(function(x){
+    var confirming=confirmKey===x.key;
+    return '<div class="hist"><div class="small" style="min-width:0">'+describeTx(x)+'<div class="tiny muted">'+esc(x.d)+'</div></div><button class="btn sm '+(confirming?"danger":"ghost")+'" type="button" data-del="'+x.key+'">'+(confirming?"¿Borrar?":"Borrar")+"</button></div>";
+  }).join("");
+}
+function vSta(){
+  var ps=positions(),t=totals(ps);
+  if(!ps.length)return '<div class="card empty"><h2>Sin datos todavía</h2><p class="muted small">Las estadísticas aparecen cuando cargues posiciones.</p></div>';
+  var h='<div class="card"><h2>Posiciones sumando todos los brokers</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr><th>Activo</th><th>Valor</th><th>Peso</th><th>Ganancia</th></tr>';
+  var arr=Object.keys(t.bySym).map(function(k){return t.bySym[k];}).sort(function(a,b){return b.val-a.val;});
+  arr.forEach(function(b){
+    var w=b.val/t.total*100,g=b.costKnown&&b.cost>0?(b.val-b.cost)/b.cost*100:null;
+    h+="<tr><td><b>"+esc(b.s)+'</b></td><td class="num">'+usd(b.val,0)+'</td><td class="num '+(w>15&&b.kind!=="cash"?"down":"")+'">'+w.toFixed(1)+'%</td><td class="num '+cls(g)+'">'+(g==null?"—":pct(g,true))+"</td></tr>";
+  });
+  h+='</table></div><p class="tiny muted" style="margin:10px 0 0">En rojo: una sola posición pesa más del 15% del total. La ganancia se muestra solo si cargaste el precio de compra.</p></div>';
+  // rendimiento
+  var keys=Object.keys(S.snaps).sort(),best=null,worst=null,peak=0,dd=0;
+  for(var i=0;i<keys.length;i++){
+    var s=S.snaps[keys[i]],adj=s.t-(s.f||0);
+    if(s.t>peak)peak=s.t;if(peak>0){var cur=(s.t-peak)/peak;if(cur<dd)dd=cur;}
+    if(i>0){var p=S.snaps[keys[i-1]],base=p.t;if(base>0){var r=(s.t-p.t-((s.f||0)-(p.f||0)))/base*100;if(best===null||r>best.r)best={r:r,d:keys[i]};if(worst===null||r<worst.r)worst={r:r,d:keys[i]};}}
+    void adj;
+  }
+  var flows=netFlows();
+  h+='<div class="card"><h2>Rendimiento</h2><div class="legend" style="margin-top:8px">';
+  h+='<div class="row small"><span class="muted">Días registrados</span><span class="num">'+keys.length+"</span></div>";
+  h+='<div class="row small"><span class="muted">Aportes netos registrados</span><span class="num">'+(S.flows.length?usd(flows):"sin cargar")+"</span></div>";
+  if(S.flows.length){var g=t.total-flows;h+='<div class="row small"><span class="muted">Ganancia total (valor − aportes)</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
+  if(best)h+='<div class="row small"><span class="muted">Mejor día</span><span class="num up">'+pct(best.r,true)+" · "+esc(best.d.slice(5))+"</span></div>";
+  if(worst)h+='<div class="row small"><span class="muted">Peor día</span><span class="num down">'+pct(worst.r,true)+" · "+esc(worst.d.slice(5))+"</span></div>";
+  if(keys.length>1)h+='<div class="row small"><span class="muted">Mayor caída desde un máximo</span><span class="num down">'+pct(dd*100)+"</span></div>";
+  h+='</div><p class="tiny muted" style="margin:10px 0 0">Mejor y peor día descuentan los aportes que registraste. La historia arranca el día que empezaste a usar la app.</p></div>';
+  // por broker
+  h+='<div class="card"><h2>Por broker</h2><div class="legend">';
+  Object.keys(t.byAcct).sort(function(a,b){return t.byAcct[b]-t.byAcct[a];}).forEach(function(a){h+='<div class="row small"><span>'+esc(a)+'</span><span class="num">'+usd(t.byAcct[a],0)+" · "+(t.byAcct[a]/t.total*100).toFixed(1)+"%</span></div>";});
+  h+="</div></div>";
+  return h;
+}
+function vAju(){
+  var h='<div class="card"><h2>Precios automáticos</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">';
+  h+='<div class="field"><label for="s-fh">Clave de Finnhub (gratis, para acciones y ETF de EE.UU.)</label><input id="s-fh" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(S.set.finnhub)+'" placeholder="Pegá tu clave"></div>';
+  h+='<div class="field"><label for="s-mep">Dólar MEP (AR$ por USD)</label><input id="s-mep" inputmode="decimal" value="'+(S.set.mep||"")+'" placeholder="Se completa solo"></div>';
+  h+='<label class="small" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="s-mm" style="width:20px;min-height:20px"'+(S.set.mepManual?" checked":"")+'> Usar mi valor y no actualizarlo solo</label>';
+  h+='<button class="btn" id="s-save" type="button">Guardar</button><div class="msg" id="s-msg" role="status"></div></div>';
+  h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. La clave se guarda solo en este navegador.</p></div>';
+  h+='<div class="card"><h2>Brokers</h2><div class="chips" style="margin-top:10px">'+S.accounts.map(function(a){return '<span class="pill small">'+esc(a)+"</span>";}).join("")+'</div><div style="display:flex;gap:8px;margin-top:12px"><input id="s-acc" placeholder="Nuevo broker" aria-label="Nuevo broker"><button class="btn" id="s-addacc" type="button" style="flex:none">Agregar</button></div></div>';
+  h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">Los datos viven en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.</p>';
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b-copy" type="button">Copiar copia</button><button class="btn ghost" id="b-imp" type="button">Importar copia</button></div>';
+  h+='<textarea id="b-box" aria-label="Copia de seguridad" style="margin-top:12px" placeholder="Acá aparece la copia. Para restaurar, pegá una copia y tocá Importar."></textarea><div class="msg" id="b-msg" role="status"></div></div>';
+  h+='<div class="card"><h2>Instalar en el celular</h2><p class="small muted" style="margin:6px 0 0">iPhone: abrí esta página en Safari, tocá Compartir y elegí “Agregar a pantalla de inicio”. Android: menú de Chrome, “Agregar a la pantalla principal”.</p></div>';
+  h+='<div class="card"><h2>Borrar todo</h2><p class="small muted" style="margin:6px 0 12px">Elimina posiciones, aportes e historial de este navegador.</p><button class="btn '+(confirmKey==="wipe"?"danger":"ghost")+'" id="b-wipe" type="button">'+(confirmKey==="wipe"?"Tocá de nuevo para borrar":"Borrar todo")+"</button></div>";
+  if(memOnly)h+='<div class="banner">Este navegador no deja guardar datos: lo que cargues se pierde al cerrar. Usá la copia de seguridad.</div>';
+  return h;
+}
+
+/* ---------- render y eventos ---------- */
+function render(){
+  var tb=document.getElementById("tabs");
+  tb.innerHTML=TABS.map(function(t){return '<button class="tab" role="tab" type="button" data-tab="'+t[0]+'" aria-selected="'+(t[0]===tab)+'">'+t[1]+"</button>";}).join("");
+  var v={res:vRes,bro:vBro,mov:vMov,sta:vSta,aju:vAju}[tab]();
+  document.getElementById("view").innerHTML='<div style="display:flex;flex-direction:column;gap:16px">'+v+"</div>";
+  if(tab==="mov")syncForm();
+  paintStatus();
+}
+function syncForm(){
+  var op=val("f-op"),k=val("f-k"),s=val("f-s").trim().toUpperCase();
+  var money=op==="dep"||op==="wd",priceOp=op==="price";
+  var asset=document.getElementById("f-asset"),wq=document.getElementById("w-q"),wp=document.getElementById("w-p");
+  asset.hidden=money;
+  var existing=S.assets[s];if(existing&&document.activeElement!==document.getElementById("f-k")){document.getElementById("f-k").value=existing.kind;k=existing.kind;}
+  var cur=k==="cedear"?"AR$":"USD";
+  var lq=document.getElementById("l-q"),lp=document.getElementById("l-p"),fq=document.getElementById("f-q");
+  wq.hidden=priceOp&&(k==="us"||k==="crypto"||k==="cedear"||k==="manual"||k==="cash");
+  if(money){lq.textContent="Monto en USD";wp.hidden=true;fq.placeholder="Ej: 500";}
+  else if(priceOp){wp.hidden=false;lp.textContent=(k==="manual"?"Valor actual en USD":("Precio actual en "+cur));
+    lq.textContent=k==="manual"||k==="cash"?"Cantidad (dejá 1 si es un valor)":"Cantidad";fq.placeholder="";}
+  else{wp.hidden=(k==="cash"||k==="manual");lq.textContent=op==="set"?"Cantidad que tenés ahora":(k==="cash"||k==="manual"?"Monto en USD":"Cantidad");
+    lp.textContent="Precio promedio por unidad en "+cur+" (opcional)";fq.placeholder="Ej: 3 o 0,05";}
+}
+function val(id){var e=document.getElementById(id);return e?e.value:"";}
+function say(id,text,bad){var e=document.getElementById(id);if(e){e.textContent=text;e.className="msg "+(bad?"down":"up");}}
+
+function heldQty(a,s){var q=0;positions().forEach(function(p){if(p.a===a&&p.s===s)q=p.q;});return q;}
+
+function submitMov(){
+  var op=val("f-op"),a=val("f-a"),d=val("f-d")||today(),kind=val("f-k"),s=val("f-s").trim().toUpperCase().replace(/\s+/g,"");
+  var q=parseNum(val("f-q")),p=parseNum(val("f-p"));
+  function bad(m){msg=m;say("f-msg",m,true);}
+  if(op==="dep"||op==="wd"){
+    if(!(q>0))return bad("Poné un monto mayor a 0.");
+    S.flows.push({id:nextId(),d:d,a:a,amt:op==="dep"?q:-q});save();snapshot();msg="Registrado: "+(op==="dep"?"aporte":"retiro")+" de "+usd(q,0)+".";render();return;
+  }
+  if(!s)return bad("Falta el símbolo del activo.");
+  var ex=S.assets[s];
+  if(ex&&ex.kind!==kind&&op!=="price"){kind=ex.kind;}
+  if(!ex)S.assets[s]={kind:kind,ccy:kind==="cedear"?"ARS":"USD",price:null,prev:null,ts:null,src:null};
+  var asset=S.assets[s];
+  if(kind==="cash"){asset.price=1;}
+  if(op==="price"){
+    if(!(p>0))return bad("Poné un precio o valor mayor a 0.");
+    asset.price=p;asset.ts=Date.now();asset.src="manual";
+    if(asset.kind==="manual"){ if(heldQty(a,s)<=0)S.tx.push({id:nextId(),d:d,a:a,s:s,t:"buy",q:1,p:null}); }
+    save();snapshot();msg="Precio de "+s+" actualizado.";render();return;
+  }
+  if(asset.kind==="manual"){
+    var hm=heldQty(a,s);
+    if(op==="sell"){ if(hm>0)S.tx.push({id:nextId(),d:d,a:a,s:s,t:"sell",q:hm,p:null}); save();snapshot();msg="Valor manual "+s+" quitado de "+a+".";render();return; }
+    if(!(q>0))return bad("Poné el valor en USD (mayor a 0).");
+    asset.price=q;asset.ts=Date.now();asset.src="manual";
+    if(hm<=0)S.tx.push({id:nextId(),d:d,a:a,s:s,t:"buy",q:1,p:null});
+    save();snapshot();msg="Valor de "+s+" guardado: "+usd(q,0)+".";render();return;
+  }
+  if(!(q>=0)||isNaN(q))return bad("Poné una cantidad válida.");
+  var held=heldQty(a,s);
+  if(op==="set"){
+    var delta=q-held;
+    if(Math.abs(delta)<1e-9)return bad("Ya tenés esa cantidad.");
+    if(delta>0)S.tx.push({id:nextId(),d:d,a:a,s:s,t:"buy",q:delta,p:p>0?p:null});
+    else S.tx.push({id:nextId(),d:d,a:a,s:s,t:"sell",q:-delta,p:null});
+  }else if(op==="buy"){
+    if(!(q>0))return bad("La cantidad tiene que ser mayor a 0.");
+    S.tx.push({id:nextId(),d:d,a:a,s:s,t:"buy",q:q,p:p>0?p:null});
+  }else{
+    if(!(q>0))return bad("La cantidad tiene que ser mayor a 0.");
+    if(q>held+1e-9)return bad("Tenés "+qtyFmt(held)+" "+s+" en "+a+"; no podés vender "+qtyFmt(q)+".");
+    S.tx.push({id:nextId(),d:d,a:a,s:s,t:"sell",q:q,p:null});
+  }
+  if(asset.price==null&&p>0&&op!=="sell"){asset.price=p;asset.src="precio de compra";asset.ts=Date.now();}
+  save();snapshot();
+  msg="Guardado: "+OPS[op].toLowerCase()+" de "+qtyFmt(q)+" "+s+" en "+a+".";
+  prefill=null;render();
+  if(asset.price==null||asset.src==="precio de compra")refreshPrices();
+}
+
+document.addEventListener("click",function(e){
+  var el=e.target.closest("button");if(!el)return;
+  if(el.dataset.tab){tab=el.dataset.tab;msg="";confirmKey=null;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
+  if(el.dataset.go){tab=el.dataset.go;render();return;}
+  if(el.dataset.range){S.ui.range=el.dataset.range;save();render();return;}
+  if(el.dataset.series){S.ui.series=el.dataset.series;save();render();return;}
+  if(el.dataset.pos){var pr=el.dataset.pos.split("|");prefill={a:pr[0],s:pr[1],op:"buy"};tab="mov";msg="";render();window.scrollTo(0,0);return;}
+  if(el.dataset.del){
+    var key=el.dataset.del;
+    if(confirmKey!==key){confirmKey=key;document.getElementById("hist").innerHTML=histHtml();return;}
+    var id=Number(key.slice(2));
+    if(key.indexOf("tx")===0){
+      var t=S.tx.filter(function(x){return x.id===id;})[0];
+      S.tx=S.tx.filter(function(x){return x.id!==id;});
+      var bad=false;
+      // evitar posiciones negativas al borrar una compra
+      S.tx.slice().sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.id-b.id;}).reduce(function(m,x){var k=x.a+"|"+x.s;m[k]=(m[k]||0)+(x.t==="buy"?x.q:-x.q);if(m[k]<-1e-9)bad=true;return m;},{});
+      if(bad){S.tx.push(t);confirmKey=null;msg="No se puede borrar: dejaría ventas sin compra. Borrá primero la venta.";render();return;}
+    }else S.flows=S.flows.filter(function(x){return x.id!==id;});
+    confirmKey=null;msg="Movimiento borrado.";save();snapshot();render();return;
+  }
+  if(el.id==="refresh"){refreshPrices();return;}
+  if(el.id==="s-save"){
+    S.set.finnhub=val("s-fh").trim();
+    var m=parseNum(val("s-mep"));S.set.mepManual=document.getElementById("s-mm").checked;
+    if(m>0)S.set.mep=m;else if(S.set.mepManual){say("s-msg","Poné un valor de dólar MEP o desmarcá la casilla.",true);return;}
+    save();say("s-msg","Guardado. Actualizando precios…");refreshPrices();return;
+  }
+  if(el.id==="s-addacc"){var n=val("s-acc").trim();if(!n)return;if(S.accounts.indexOf(n)<0){S.accounts.push(n);save();}render();return;}
+  if(el.id==="b-copy"){
+    var txt=JSON.stringify(S),box=document.getElementById("b-box");box.value=txt;
+    var done=function(ok){say("b-msg",ok?"Copia lista y pegada al portapapeles. Guardala en tus notas.":"Seleccioná el texto de arriba y copialo a mano.",!ok);if(!ok){box.focus();box.select();}};
+    try{navigator.clipboard.writeText(txt).then(function(){done(true);},function(){done(false);});}catch(x){done(false);}
+    return;
+  }
+  if(el.id==="b-imp"){
+    var raw=val("b-box").trim();
+    try{var o=JSON.parse(raw);if(!o||!Array.isArray(o.tx)||!Array.isArray(o.accounts))throw new Error("formato");
+      var b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}S=o;save();msg="";render();
+    }catch(x){say("b-msg","Eso no parece una copia válida. Pegá el texto completo que copiaste.",true);}
+    return;
+  }
+  if(el.id==="b-wipe"){
+    if(confirmKey!=="wipe"){confirmKey="wipe";render();return;}
+    S=blank();confirmKey=null;save();render();return;
+  }
+});
+document.addEventListener("submit",function(e){if(e.target.id==="mf"){e.preventDefault();submitMov();}});
+document.addEventListener("input",function(e){if(tab==="mov"&&(e.target.id==="f-s"))syncForm();});
+document.addEventListener("change",function(e){if(tab==="mov"&&(e.target.id==="f-op"||e.target.id==="f-k"))syncForm();});
+
+render();
+snapshot();
+refreshPrices();
+})();
+</script>
+
+</body>
+</html>
