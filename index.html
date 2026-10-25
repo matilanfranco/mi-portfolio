@@ -2,12 +2,15 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Portfolio">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#1B6B52">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>:root{color-scheme:light dark}html{padding-top:env(safe-area-inset-top,0px)}body{margin:0}</style>
 <title>Mi Portfolio</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Instrument+Sans:wght@400;500;600&display=swap">
@@ -96,6 +99,12 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--sans)}
 .sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .scroll{overflow-x:auto}
 @media (prefers-reduced-motion:no-preference){.btn{transition:opacity .15s}.btn:active{opacity:.8}}
+/* comportamiento de app: sin zoom por doble toque, sin rebote ni resaltado gris al tocar */
+html{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+body{overscroll-behavior-y:none}
+button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+/* 16px evita que el iPhone haga zoom solo al tocar un campo */
+input,select,textarea{font-size:16px}
 #gate{display:none}
 body.locked .wrap,body.locked nav{display:none}
 body.locked #gate{display:flex;min-height:70vh;align-items:center;justify-content:center}
@@ -914,7 +923,13 @@ function vAju(){
   h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">'+(cloud.user?"Tus datos ya se guardan en tu cuenta. Igual podés copiarlos y guardarlos en tus notas.":"Sin cuenta, los datos viven solo en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.")+'</p>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b-copy" type="button">Copiar copia</button><button class="btn ghost" id="b-imp" type="button">Importar copia</button></div>';
   h+='<textarea id="b-box" aria-label="Copia de seguridad" style="margin-top:12px" placeholder="Acá aparece la copia. Para restaurar, pegá una copia y tocá Importar."></textarea><div class="msg" id="b-msg" role="status"></div></div>';
-  h+='<div class="card"><h2>Instalar en el celular</h2><p class="small muted" style="margin:6px 0 0">iPhone: abrí esta página en Safari, tocá Compartir y elegí “Agregar a pantalla de inicio”. Android: menú de Chrome, “Agregar a la pantalla principal”.</p></div>';
+  if(standalone())h+='<div class="card"><h2>App instalada</h2><p class="small muted" style="margin:6px 0 0">Estás usando Mi Portfolio como app.</p></div>';
+  else{
+    h+='<div class="card"><h2>Instalar en el celular</h2>';
+    if(installEvt)h+='<p class="small muted" style="margin:6px 0 12px">Se instala como una app más: ícono propio, pantalla completa y sin barra del navegador.</p><button class="btn" id="b-install" type="button">Instalar app</button>';
+    else h+='<p class="small muted" style="margin:6px 0 0">iPhone: abrí esta página en Safari, tocá Compartir y elegí “Agregar a pantalla de inicio”. Android: menú de Chrome, “Instalar app” o “Agregar a la pantalla principal”.</p>';
+    h+="</div>";
+  }
   h+='<div class="card"><h2>Borrar todo</h2><p class="small muted" style="margin:6px 0 12px">Elimina posiciones, aportes e historial de este navegador'+(cloud.user?" y de tu cuenta":"")+'.</p><button class="btn '+(confirmKey==="wipe"?"danger":"ghost")+'" id="b-wipe" type="button">'+(confirmKey==="wipe"?"Tocá de nuevo para borrar":"Borrar todo")+"</button></div>";
   if(memOnly)h+='<div class="banner">Este navegador no deja guardar datos: lo que cargues se pierde al cerrar. Usá la copia de seguridad.</div>';
   return h;
@@ -1225,6 +1240,21 @@ window.App={
     var e=document.getElementById("c-sync");if(e){e.textContent=cloud.sync;e.className="msg "+(cloud.bad?"down":"muted");}
   }
 };
+
+/* ---------- app instalable (PWA) ---------- */
+function standalone(){return (window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches)||navigator.standalone===true;}
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1"))
+  navigator.serviceWorker.register("/sw.js").catch(function(){});
+// Android/Chrome ofrece instalar: se guarda el aviso para el botón de Ajustes
+var installEvt=null;
+window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installEvt=e;if(opened&&tab==="aju")render();});
+window.addEventListener("appinstalled",function(){installEvt=null;if(opened&&tab==="aju")render();});
+document.addEventListener("click",function(e){
+  if(!e.target.closest||!e.target.closest("#b-install")||!installEvt)return;
+  installEvt.prompt();installEvt.userChoice.then(function(){installEvt=null;if(tab==="aju")render();},function(){});
+});
+// el iPhone ignora user-scalable=no en Safari: se corta el gesto de pellizco
+document.addEventListener("gesturestart",function(e){e.preventDefault();});
 
 gateRender();
 if(location.protocol==="file:"){gateMode="error";gateText="Abrí la app desde su dirección web, no desde el archivo.";gateRender();}
