@@ -192,7 +192,26 @@ function pct(n,sign){if(n==null||!isFinite(n))return "—";return (sign&&n>0?"+"
 function qtyFmt(q){return q.toLocaleString("en-US",{maximumFractionDigits:8});}
 function cls(n){return n>0?"up":(n<0?"down":"muted");}
 function nextId(){return S.seq++;}
-function parseNum(v){if(v==null)return NaN;var s=String(v).trim().replace(/\s/g,"");if(!s)return NaN;if(s.indexOf(",")>-1&&s.indexOf(".")>-1){s=s.replace(/\./g,"").replace(",",".");}else{s=s.replace(",",".");}return Number(s);}
+// acepta 72973,8 · 72.973,8 · 72,973.8 · 1.234.567: con punto y coma, el último es el decimal; varios iguales son de miles
+function parseNum(v){
+  if(v==null)return NaN;var s=String(v).trim().replace(/\s/g,"");if(!s)return NaN;
+  var c=s.lastIndexOf(","),d=s.lastIndexOf(".");
+  if(c>-1&&d>-1)s=c>d?s.replace(/\./g,"").replace(",","."):s.replace(/,/g,"");
+  else if((s.match(/\./g)||[]).length>1)s=s.replace(/\./g,"");
+  else if((s.match(/,/g)||[]).length>1)s=s.replace(/,/g,"");
+  else s=s.replace(",",".");
+  return Number(s);
+}
+// "72.973" se lee 72,973: un precio muy lejos del actual casi siempre es un error de tipeo. Se avisa una vez y,
+// si se vuelve a guardar el mismo valor, se acepta.
+var pxOk="";
+function pxOdd(a,p){return a&&a.price>0&&p>0&&(p/a.price<0.2||p/a.price>5);}
+function pxGuard(a,p,label){
+  if(!pxOdd(a,p))return null;
+  var key=label+"|"+p;if(pxOk===key){pxOk="";return null;}
+  pxOk=key;
+  return "¿Seguro? Pusiste "+p.toLocaleString("es-AR",{maximumFractionDigits:6})+" y el precio actual es "+a.price.toLocaleString("es-AR",{maximumFractionDigits:4})+". Si usaste punto de miles, escribilo sin puntos (ej: 72973,8). Si es correcto, tocá de nuevo para guardar.";
+}
 function ago(ts){if(!ts)return "nunca";var m=Math.round((Date.now()-ts)/60000);if(m<1)return "recién";if(m<60)return "hace "+m+" min";var h=Math.round(m/60);return h<24?"hace "+h+" h":"hace "+Math.round(h/24)+" d";}
 
 /* ---------- cálculo ---------- */
@@ -759,7 +778,7 @@ function vDetail(){
   if(!L.open.length)h+='<p class="muted small" style="margin:8px 0 0">No queda ninguna abierta.</p>';
   L.open.forEach(function(l){
     var cur=as.price,v=l.p!=null&&cur!=null?l.q*(cur-l.p):null,pc=l.p>0&&cur!=null?(cur/l.p-1)*100:null;
-    h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">Compra '+qtyFmt(l.q)+(l.q<l.q0-1e-9?" de "+qtyFmt(l.q0):"")+(l.p!=null?" a "+money(l.p)+(l.pe?" (est.)":""):"")+'<div class="tiny muted">'+esc(l.d)+'</div></div><div class="num" style="text-align:right">'+res(v,pc)+"</div></div>";
+    h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">Compra '+qtyFmt(l.q)+(l.q<l.q0-1e-9?" de "+qtyFmt(l.q0):"")+(l.p!=null?" a "+money(l.p)+(l.pe?" (est.)":""):"")+'<div class="tiny muted">'+esc(l.d)+'</div>'+(pxOdd(as,l.p)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar</div>':"")+'</div><div class="num" style="text-align:right">'+res(v,pc)+"</div></div>";
     if(closing&&closing.lot===l.id){
       var cu=as.ccy==="ARS"?"AR$":"USD";
       h+='<div class="closebox"><div class="chips">'+[25,50,75,100].map(function(x){return '<button class="chip" type="button" data-cpct="'+x+'" aria-pressed="'+(closing.pct===x)+'">'+(x===100?"Total":x+"%")+"</button>";}).join("")+"</div>";
@@ -781,7 +800,7 @@ function vDetail(){
     h+='<div class="card"><h2>Posiciones cerradas ('+cl.length+")</h2>";
     cl.forEach(function(c){
       h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">Cerrada '+qtyFmt(c.q)+(c.bp!=null?" · "+money(c.bp)+(c.bpe?" (est.)":""):"")+" → "+(c.sp!=null?money(c.sp):"sin precio")
-        +'<div class="tiny muted">compra '+esc(c.bd)+" · venta "+esc(c.d)+'</div></div><div class="num" style="text-align:right">'+res(c.real,c.pct)+"</div></div>";
+        +'<div class="tiny muted">compra '+esc(c.bd)+" · venta "+esc(c.d)+'</div>'+(pxOdd(as,c.bp)||pxOdd(as,c.sp)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar compra o Editar venta</div>':"")+'</div><div class="num" style="text-align:right">'+res(c.real,c.pct)+"</div></div>";
       // el formulario se muestra una sola vez aunque una venta o una compra aparezca en varias filas
       var eid=editing&&!shown[editing.id]&&(editing.id===c.sell||editing.id===c.lot)?editing.id:null;
       if(eid){shown[eid]=1;h+=editBox(txById(eid))+"</div>";}
@@ -1061,6 +1080,7 @@ function submitMov(){
     var p2=parseNum(val("f-p2")),d2=val("f-d2")||today();
     if(!(q>0))return bad("La cantidad tiene que ser mayor a 0.");
     if(!(p>0)||!(p2>0))return bad("Poné el precio de compra y el de venta.");
+    var pw=pxGuard(asset,p,"c"+s)||pxGuard(asset,p2,"v"+s);if(pw)return bad(pw);
     if(d2<d)return bad("La fecha de venta no puede ser anterior a la de compra.");
     var cb={id:nextId(),d:d,a:a,s:s,t:"buy",q:q,p:p},cv={id:nextId(),d:d2,a:a,s:s,t:"sell",q:q,p:p2,lot:cb.id};
     S.tx.push(cb,cv);
@@ -1081,6 +1101,7 @@ function submitMov(){
   // el precio real de cada operación es obligatorio: con el cierre del día la ganancia histórica puede desviarse varios %
   var needPx=asset.kind==="us"||asset.kind==="crypto"||asset.kind==="cedear";
   if(needPx&&!(p>0))return bad(op==="sell"?"Poné el precio de venta.":"Poné el precio de compra (el de apertura en eToro).");
+  var pw2=needPx&&pxGuard(asset,p,op+s);if(pw2)return bad(pw2);
   var held=heldQty(a,s);
   if(op==="set"){
     var delta=q-held;
@@ -1129,6 +1150,7 @@ document.addEventListener("click",function(e){
     function eb(m){say("e-msg",m,true);}
     if(!(nq>0))return eb("Poné una cantidad mayor a 0.");
     if(need&&!(np>0))return eb("Poné el precio de "+(et.t==="buy"?"compra":"venta")+".");
+    var pw3=need&&np!==et.p&&pxGuard(oa,np,"e"+et.id);if(pw3)return eb(pw3);
     if(!nd)return eb("Poné la fecha.");
     if(!ns)return eb("Falta el símbolo.");
     if(S.assets[ns]&&S.assets[ns].kind!==oa.kind)return eb("Ya tenés "+sym(ns)+" cargado como "+CATS[S.assets[ns].kind]+". Usá otro símbolo.");
@@ -1162,6 +1184,7 @@ document.addEventListener("click",function(e){
     var pc=parseNum(val("c-pct")),cpx=parseNum(val("c-p")),cd=val("c-d")||today();
     if(!(pc>0&&pc<=100)){say("c-msg","Poné un porcentaje entre 0 y 100.",true);return;}
     if(!(cpx>0)){say("c-msg","Poné el precio al que vendiste (el de cierre en eToro).",true);return;}
+    var pw4=pxGuard(S.assets[detail.s],cpx,"x"+lot.id);if(pw4){say("c-msg",pw4,true);return;}
     if(cd<lot.d){say("c-msg","La fecha de venta no puede ser anterior a la compra ("+lot.d+").",true);return;}
     var cq=closeQty(lot.q,pc),ns={id:nextId(),d:cd,a:detail.a,s:detail.s,t:"sell",q:cq,p:cpx,lot:lot.id};S.tx.push(ns);
     if(negPos()){S.tx=S.tx.filter(function(x){return x!==ns;});say("c-msg","Al "+cd+" no tenías esa cantidad. Revisá la fecha.",true);return;}
