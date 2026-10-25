@@ -800,15 +800,19 @@ function vDetail(){
   if(rp&&rp.sold>0)h+=r("Ganancia realizada (cerradas)",rp.realUsd!=null?'<span class="'+cls(rp.realUsd)+'">'+usd(rp.realUsd)+(rp.soldCost>0?" ("+pct(rp.real/rp.soldCost*100,true)+")":"")+"</span>":'<span class="muted">falta algún precio</span>');
   if(dvp>0)h+=r("Dividendos cobrados (est.)",'<span class="up">'+usd(dvp)+"</span>");
   h+="</div></div>";
-  h+='<div class="msg '+(/^No se puede|^Al /.test(msg)?"down":"up")+'" role="status">'+esc(msg)+"</div>";
+  if(msg)h+='<div class="msg '+(/^No se puede|^Al /.test(msg)?"down":"up")+'" role="status">'+esc(msg)+"</div>";
   // posiciones abiertas: una por compra
   h+='<div class="card"><h2>Posiciones abiertas ('+L.open.length+")</h2>";
   if(!L.open.length)h+='<p class="muted small" style="margin:8px 0 0">No queda ninguna abierta.</p>';
   L.open.forEach(function(l){
     // ganancia sobre el monto invertido que sigue abierto
     var cur=as.price,costRem=l.cost!=null?l.cost*l.q/l.q0:null,v=costRem!=null&&cur!=null?l.q*cur-costRem:null,pc=costRem>0&&v!=null?v/costRem*100:null;
-    var part=l.q<l.q0-1e-9,lbl=byAmt&&costRem!=null?"Compra "+m2(costRem)+(part?" de "+m2(l.cost):""):"Compra "+qtyFmt(l.q)+(part?" de "+qtyFmt(l.q0):"");
-    h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">'+lbl+(l.p!=null?" a "+money(l.p)+(l.pe?" (est.)":""):"")+'<div class="tiny muted">'+(byAmt?qtyFmt(l.q)+" unidades · ":"")+esc(l.d)+'</div>'+(pxOdd(as,l.p)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar</div>':"")+'</div><div class="num" style="text-align:right">'+res(v,pc)+"</div></div>";
+    // tres renglones: cuánto pusiste y cuánto vale, a qué precio y cuándo, y las unidades
+    var part=l.q<l.q0-1e-9,now=cur!=null?l.q*cur:null;
+    var l1=costRem!=null?"Invertiste "+m2(costRem)+(part?" (de "+m2(l.cost)+")":"")+(now!=null?" · hoy vale "+m2(now):""):"Compra sin precio";
+    var l2=(l.p!=null?"Compra a "+money(l.p)+(l.pe?" (est.)":""):"Compra")+" el "+fdate(l.d);
+    var l3=qtyFmt(l.q)+(part?" de "+qtyFmt(l.q0):"")+" unidades";
+    h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">'+l1+'<div class="tiny muted">'+l2+'</div><div class="tiny muted">'+l3+'</div>'+(pxOdd(as,l.p)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar</div>':"")+'</div><div class="num" style="text-align:right">'+res(v,pc)+"</div></div>";
     if(closing&&closing.lot===l.id){
       var cu=as.ccy==="ARS"?"AR$":"USD";
       h+='<div class="closebox"><div class="chips">'+[25,50,75,100].map(function(x){return '<button class="chip" type="button" data-cpct="'+x+'" aria-pressed="'+(closing.pct===x)+'">'+(x===100?"Total":x+"%")+"</button>";}).join("")+"</div>";
@@ -829,8 +833,11 @@ function vDetail(){
     var cl=L.closes.slice().sort(function(x,y){return x.d<y.d?1:x.d>y.d?-1:y.sell-x.sell;});
     h+='<div class="card"><h2>Posiciones cerradas ('+cl.length+")</h2>";
     cl.forEach(function(c){
-      h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">Cerrada '+(byAmt&&c.cost!=null?m2(c.cost)+" ("+qtyFmt(c.q)+" u.)":qtyFmt(c.q))+(c.bp!=null?" · "+money(c.bp)+(c.bpe?" (est.)":""):"")+" → "+(c.sp!=null?money(c.sp):"sin precio")
-        +'<div class="tiny muted">compra '+esc(c.bd)+" · venta "+esc(c.d)+'</div>'+(pxOdd(as,c.bp)||pxOdd(as,c.sp)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar compra o Editar venta</div>':"")+'</div><div class="num" style="text-align:right">'+res(c.real,c.pct)+"</div></div>";
+      var got=c.sp!=null?c.q*c.sp:null;
+      var c1=c.cost!=null?"Invertiste "+m2(c.cost)+(got!=null?" → recibiste "+m2(got):" · falta el precio de venta"):"Falta el precio de compra";
+      var c2=(c.bp!=null?"Compra a "+money(c.bp)+(c.bpe?" (est.)":""):"Compra")+" el "+fdate(c.bd)+" · venta"+(c.sp!=null?" a "+money(c.sp):"")+" el "+fdate(c.d);
+      h+='<div class="lot"><div class="row"><div class="small" style="min-width:0">'+c1
+        +'<div class="tiny muted">'+c2+'</div><div class="tiny muted">'+qtyFmt(c.q)+' unidades</div>'+(pxOdd(as,c.bp)||pxOdd(as,c.sp)?'<div class="tiny down">⚠ Precio dudoso: revisalo con Editar compra o Editar venta</div>':"")+'</div><div class="num" style="text-align:right">'+res(c.real,c.pct)+"</div></div>";
       // el formulario se muestra una sola vez aunque una venta o una compra aparezca en varias filas
       var eid=editing&&!shown[editing.id]&&(editing.id===c.sell||editing.id===c.lot)?editing.id:null;
       if(eid){shown[eid]=1;h+=editBox(txById(eid))+"</div>";}
@@ -841,6 +848,7 @@ function vDetail(){
   return h;
 }
 function openLot(){if(!closing||!detail)return null;return lotsOf(detail.a,detail.s).open.filter(function(l){return l.id===closing.lot;})[0]||null;}
+function fdate(d){var p=String(d).split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:esc(d);}
 function closeQty(q,pc){return pc>=100?q:Math.round(q*pc/100*1e8)/1e8;}
 function closeInfo(q,s,pc){return pc>0&&pc<=100?"Vendés "+qtyFmt(closeQty(q,pc))+" de "+qtyFmt(q)+" "+esc(sym(s))+(pc>=100?": esta posición queda cerrada.":"; el resto sigue abierta."):"Poné un porcentaje entre 0 y 100.";}
 function estBuys(){return S.tx.filter(function(t){return t.t==="buy"&&t.pe;}).sort(function(x,y){return x.d<y.d?1:x.d>y.d?-1:y.id-x.id;});}
