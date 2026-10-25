@@ -454,8 +454,9 @@ function histTwelve(s,from,key){
     return {px:px,notes:[]};
   });
 }
-function histDivs(s,from,key){
-  return getJson("https://api.twelvedata.com/dividends?symbol="+encodeURIComponent(s)+"&start_date="+from+"&apikey="+encodeURIComponent(key),20000).then(function(j){
+// dividendos vía la función de Vercel (api/dividends.js → Yahoo Finance): Twelve Data los cobra solo en planes pagos
+function histDivs(s,from){
+  return getJson("/api/dividends?symbol="+encodeURIComponent(s)+"&start_date="+from,20000).then(function(j){
     if(!j||j.status==="error"||!Array.isArray(j.dividends)){var e=new Error(j&&j.message?String(j.message).replace(/\*\*/g,"").split(". ")[0]:"sin datos");e.code=j&&j.code;throw e;}
     return j.dividends.filter(function(v){return v&&v.ex_date&&Number(v.amount)>0;}).map(function(v){return {d:String(v.ex_date).slice(0,10),a:Number(v.amount)};})
       .sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;});
@@ -537,7 +538,7 @@ function rebuildHistory(){
   // sin movimientos nuevos y sin activos que hayan fallado, no hay nada que volver a pedir
   var failed=S.hist&&Object.keys(S.hist.assets||{}).some(function(s){return !S.hist.assets[s].ok;});
   // acciones/ETF de EE.UU. a los que todavía no se les pidieron los dividendos (si fallaron, se reintenta una vez por día)
-  var needDiv=!!(S.set.twelvedata||"").trim()&&S.tx.some(function(t){var a=S.assets[t.s];return a&&a.kind==="us"&&!a.divs&&a.divsErr!==today();});
+  var needDiv=!!(S.set.twelvedata||"").trim()&&S.tx.some(function(t){var a=S.assets[t.s];return a&&a.kind==="us"&&!a.divs&&a.divsFail!==today();});
   if(S.hist&&S.hist.sig===sig&&!failed&&!real&&!est&&!needDiv){histProg("Ya está al día con tus movimientos actuales.");return;}
   var days=histDays(!S.hist||S.hist.sig!==sig||est||needDiv,real);
   if(!days.length){histProg("No falta ningún día: el historial ya está completo.");return;}
@@ -582,9 +583,10 @@ function rebuildHistory(){
         res[s]={ok:true,src:{crypto:"Kraken",cedear:"data912"}[a.kind]||"Twelve Data",notes:notes};
         if(a.kind!=="us")return;
         // dividendos: si fallan, el activo sigue bien y queda anotado; los que ya había se conservan
-        return tdCall(step,"dividendos",function(){return histDivs(s,firstTx[s],key);}).then(function(dv){
+        histProg(step+" (dividendos)…");
+        return histDivs(s,firstTx[s]).then(function(dv){
           a.divs=dv;notes.push(dv.length?dv.length+" dividendo(s) desde "+dv[0].d:"sin dividendos en el período");
-        },function(e){a.divsErr=today();notes.push("dividendos: no se pudieron obtener ("+((e&&e.message)||"error")+")");});
+        },function(e){a.divsFail=today();notes.push("dividendos: no se pudieron obtener ("+((e&&e.message)||"error")+")");});
       },function(e){res[s]={ok:false,why:(e&&e.message)||"error"};});
     });
   });
