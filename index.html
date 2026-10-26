@@ -814,6 +814,24 @@ function twrSeries(keys,broker){
 // ETF que siguen el mismo índice: en Stats se muestran juntos en un grupo con su total
 var ETF_GROUPS={"S&P 500":["VOO","SPY","IVV","SPLG","SPY.BA","VOO.BA","IVV.BA"],"S&P 500 Growth":["SPYG","IVW","VOOG","SPYG.BA","IVW.BA"],"Nasdaq 100":["QQQ","QQQM","QQQ.BA"]};
 function etfGroup(s){for(var g in ETF_GROUPS)if(ETF_GROUPS[g].indexOf(s)>-1)return g;return null;}
+// una acción de EE.UU. y su CEDEAR son la misma empresa: en Stats van juntas y en el análisis se suman.
+// Los tickers se comparan sin puntos ni guiones (BRK.B = BRK-B = BRKB, BA.C = BAC); los CEDEARs con un ticker
+// distinto del de EE.UU. van en CED_ALIAS (y los que agregues en Ajustes); varias clases de una empresa, en CO_GROUPS
+var CO_GROUPS={"Alphabet":["GOOG","GOOGL"]};
+var CED_ALIAS={DISN:"DIS",NOKA:"NOK"};
+function normT(s){return String(s).toUpperCase().replace(/\.BA$/,"").replace(/[.\-\/ ]/g,"");}
+function cedAliases(){
+  var m={};Object.keys(CED_ALIAS).forEach(function(k){m[k]=CED_ALIAS[k];});
+  String(S.set.cedAlias||"").split(/[\n,;]+/).forEach(function(l){var p=l.split("=");if(p.length===2&&normT(p[0])&&normT(p[1]))m[normT(p[0])]=normT(p[1]);});
+  return m;
+}
+// clave de empresa de un ticker (con o sin .BA): el nombre del grupo o el ticker normalizado de EE.UU.
+function company(s){
+  var n=normT(s),al=cedAliases();if(/\.BA$/.test(s)&&al[n])n=al[n];
+  for(var g in CO_GROUPS)if(CO_GROUPS[g].some(function(x){return normT(x)===n;}))return g;
+  return n;
+}
+function coLabel(c,syms){if(CO_GROUPS[c])return c+" ("+CO_GROUPS[c].join("/")+")";var us=syms.filter(function(s){return !/\.BA$/.test(s);});return sym(us[0]||syms[0]);}
 // para la exposición en el análisis: lo que cotiza en EE.UU. pero no es de EE.UU. (ETF de otros países y ADR conocidos),
 // y las tecnológicas grandes que ya están dentro de VOO, SPYG y QQQ
 var NON_US=["VXUS","VEA","VWO","IEFA","IEMG","EFA","EEM","ACWX","SPDW","SCHF","VGK","EZU","EWG","EWU","EWL","EWJ","EWY","EWT","EWW","EWZ","INDA","EPI","MCHI","FXI","KWEB","ARGT","ILF",
@@ -1132,7 +1150,7 @@ function vSta(){
   function avg(a,f){return a.length?a.reduce(function(s,x){return s+f(x);},0)/a.length:null;}
   var h="";
   // 1) tus activos: posición actual (valor y peso), lo ganado en $ y, en %, lo abierto y el total (con las cerradas).
-  // Los ETF del mismo índice se agrupan; los activos que ya no tenés van en un renglón aparte, abajo.
+  // Los ETF del mismo índice y la misma empresa (acción y CEDEAR, GOOG y GOOGL) se agrupan; los activos que ya no tenés van en un renglón aparte, abajo.
   var ra={};
   Object.keys(posCore()).forEach(function(k){
     var c=k.lastIndexOf("|"),a=k.slice(0,c),s=k.slice(c+1),as=S.assets[s]||{kind:"us",ccy:"USD"};
@@ -1146,12 +1164,16 @@ function vSta(){
   function fin(o){o.gan=o.real+o.open+o.div;o.op=o.costOpen>0?o.open/o.costOpen*100:null;o.tot=o.costOpen+o.costClosed>0?o.gan/(o.costOpen+o.costClosed)*100:null;o.w=t.total>0&&o.val>0?o.val/t.total*100:null;return o;}
   var items=[],groups={};
   Object.keys(ra).forEach(function(k){
-    var o=fin(ra[k]),g=etfGroup(k);
-    if(!g){items.push({one:o});return;}
-    var G=groups[g]||(groups[g]={label:g,members:[],real:0,open:0,div:0,costOpen:0,costClosed:0,val:0});
+    var o=fin(ra[k]),e=etfGroup(k),g=e||"co:"+company(k);
+    var G=groups[g]||(groups[g]={label:e,co:e?null:company(k),members:[],real:0,open:0,div:0,costOpen:0,costClosed:0,val:0});
     G.members.push(o);["real","open","div","costOpen","costClosed","val"].forEach(function(f){G[f]+=o[f];});
   });
-  Object.keys(groups).forEach(function(g){items.push({grp:fin(groups[g])});});
+  Object.keys(groups).forEach(function(g){
+    var G=groups[g];
+    if(G.co&&G.members.length===1){items.push({one:G.members[0]});return;}
+    if(G.co)G.label=CO_GROUPS[G.co]?G.co:coLabel(G.co,G.members.map(function(m){return m.s;}));
+    items.push({grp:fin(G)});
+  });
   var rs=S.ui.resSort&&["sym","val","gan","op","tot"].indexOf(S.ui.resSort.k)>-1?S.ui.resSort:{k:"val",dir:-1};
   function key(o){return rs.k==="sym"?null:o[rs.k];}
   function cmp(x,y){
@@ -1170,7 +1192,7 @@ function vSta(){
     held.forEach(function(it){
       if(it.one){h+="<tr><td><b>"+symHtml(it.one.s)+"</b></td>"+cells(it.one)+"</tr>";return;}
       var G=it.grp;G.members.sort(function(x,y){return (y.val-x.val)||cmp(x,y);});
-      h+='<tr class="grp"><td><b>'+esc(G.label)+'</b><div class="tiny muted">'+G.members.map(function(m){return esc(sym(m.s));}).join(" · ")+"</div></td>"+cells(G)+"</tr>";
+      h+='<tr class="grp"><td><b>'+esc(G.label)+'</b><div class="tiny muted">'+G.members.map(function(m){return esc(sym(m.s))+(/\.BA$/.test(m.s)?" CEDEAR":"");}).join(" · ")+"</div></td>"+cells(G)+"</tr>";
       G.members.forEach(function(m){h+='<tr class="sub"><td>'+symHtml(m.s)+"</td>"+cells(m)+"</tr>";});
     });
     h+="</table></div>";
@@ -1178,7 +1200,7 @@ function vSta(){
       gone.sort(function(x,y){return (y.one||y.grp).gan-(x.one||x.grp).gan;});
       h+='<p class="small" style="margin:12px 0 0"><b>Ya cerradas:</b> '+gone.map(function(it){var o=it.one||it.grp;return (o.label?esc(o.label):symHtml(o.s))+' <span class="'+cls(o.gan)+'">'+signUsd(o.gan)+"</span>";}).join(" · ")+"</p>";
     }
-    h+='<p class="tiny muted" style="margin:10px 0 0">Posición: lo que vale hoy y su % de tu cartera. Ganado = realizado + abierto + dividendos. Abierto: lo que va ganando lo que tenés hoy. Total: todo lo ganado (incluye lo que ya cerraste) sobre todo lo que invertiste en ese activo. Los ETF del mismo índice se suman en un grupo.</p></div>';
+    h+='<p class="tiny muted" style="margin:10px 0 0">Posición: lo que vale hoy y su % de tu cartera. Ganado = realizado + abierto + dividendos. Abierto: lo que va ganando lo que tenés hoy. Total: todo lo ganado (incluye lo que ya cerraste) sobre todo lo que invertiste en ese activo. Los ETF del mismo índice, y una acción con su CEDEAR, se suman en un grupo.</p></div>';
   }
   // 2) rendimiento mensual de la cartera (TWR) por año, y el TWR de cada año
   var sk=Object.keys(S.snaps).sort();
@@ -1212,8 +1234,10 @@ function vSta(){
     var age=Math.round(dayDiff(old.reduce(function(m,x){return x.d<m?x.d:m;},old[0].d),today())/30);
     al.push(symHtml(p.s)+" en "+esc(p.a)+': <span class="down">'+signUsd(loss)+" ("+pct((val/cost-1)*100,true)+")</span> en compras de hace más de 6 meses (la más vieja, "+age+" meses).");
   });
-  var core=0;
-  Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k],w=b.val/t.total*100;if(isCore(b.s)){core+=b.val;return;}if(w>15&&b.kind!=="cash")al.push(symHtml(b.s)+" pesa "+w.toFixed(1)+"% de tu cartera: mucha concentración en un solo activo.");});
+  var core=0,byCo={};
+  Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k];if(isCore(b.s)){core+=b.val;return;}if(b.kind==="cash")return;
+    var c=b.kind==="copy"||b.kind==="crypto"?"k:"+b.s:company(b.s),m=byCo[c]||(byCo[c]={val:0,syms:[]});m.val+=b.val;m.syms.push(b.s);});
+  Object.keys(byCo).forEach(function(c){var m=byCo[c],w=m.val/t.total*100;if(w>15)al.push((m.syms.length>1?esc(coLabel(c,m.syms)):symHtml(m.syms[0]))+" pesa "+w.toFixed(1)+"% de tu cartera: mucha concentración en un solo activo.");});
   var nOdd=0;ps.forEach(function(p){lotsOf(p.a,p.s).open.forEach(function(x){if(pxOdd(p.asset,x.p))nOdd++;});});
   if(nOdd)al.push(nOdd+" compra(s) con ⚠ precio dudoso: revisalas en Brokers.");
   if(estBuys().length)al.push(estBuys().length+" compra(s) con precio estimado: el resultado no es exacto hasta que las corrijas.");
@@ -1301,7 +1325,7 @@ function gateRender(){
 /* ---------- preparar el análisis para el chat de Claude ----------
    La app arma un texto con tu prompt (editable en Ajustes) y toda la información relevante de la cartera de hoy,
    para copiarlo y pegarlo en el chat de Claude. No llama a ninguna API ni tiene costo. */
-var AI_PROMPT="Sos mi analista de inversiones de largo plazo. Soy argentino y tengo cuentas en varios brokers. Mi horizonte es de años y mi objetivo es crecimiento de capital con una base conservadora y una parte agresiva acotada. No muevo plata entre brokers: cada broker se alimenta de ingresos nuevos.\n\nFECHA DE HOY: {fecha}\n\nMI PORTFOLIO (USD):\n{portfolio}\nReparto: {reparto}\n\n{detalle}\n\nCAPITAL A INGRESAR: {monto} USD en {broker}.\n\nUNIVERSO PERMITIDO (no recomiendes nada fuera de esto)\n- ETF de gran liquidez y tamaño, de índices amplios, de otros países o regiones, o de sectores grandes y estables (por ejemplo, salud o dividendos). Nada de ETF temáticos exóticos, apalancados, inversos ni de nicho.\n- Acciones de empresas grandes y consolidadas, con liquidez alta: las Magníficas 7 y otras de calidad comparable. De vez en cuando, una empresa líder de otro país que cotice en EE.UU. (ADR) y esté disponible en brokers comunes.\n- Cripto: solo BTC y ETH.\n- Todo lo que recomiendes tiene que poder comprarse en el broker de destino (está arriba, en CAPITAL A INGRESAR, con lo que se compra en cada uno). Si va a un broker de CEDEARs, verificá que exista como CEDEAR y que tenga liquidez razonable; si lo mejor para mí no existe como CEDEAR, decímelo y dame el mejor sustituto que sí exista, o decime que conviene dejarlo para otro broker. Los CEDEARs se compran en pesos con dólar MEP: mencioná si el spread o la comisión afectan la conveniencia.\n\nLO QUE NO QUIERO (excluí sin discusión)\n- Empresas de apuesta o recuperación (\"turnaround\"), con pérdidas sostenidas, o con precio destruido que \"pueda rebotar\".\n- Acciones de pequeña o mediana capitalización, microcaps, SPACs, meme stocks.\n- Empresas cuyo valor depende de cripto (por ejemplo, tenedoras de bitcoin) y acciones de minería cripto.\n- Cualquier cosa que no sea de empresas con ganancias reales y negocio probado.\n\nQUÉ BUSCO EN UNA ACCIÓN INDIVIDUAL\nEmpresa de calidad (ganancias y flujo de caja positivos y crecientes, balance sano, ventaja competitiva clara, capitalización grande), con tendencia alcista de largo plazo, que atraviesa una baja esperable o acotada: una corrección de mercado, una pausa tras una suba fuerte, un resultado trimestral que decepcionó sin cambiar la tesis. Ejemplo del patrón que busco: grandes empresas de calidad en correcciones pasadas, como Meta o Microsoft. Descartá las que caen por una crisis, un problema estructural o un deterioro real del negocio.\n\nMIS REGLAS\n- Base por defecto: VOO (o su CEDEAR si el capital va a un broker de CEDEARs). Mi núcleo es el S&P 500 (VOO y SPYG): esos ETF no cuentan para la regla del 15% por posición; esa regla es para el resto.\n- Modo oportunidad: una acción individual puede pasar delante de VOO si cumple lo anterior y además cotiza al menos 10-15% por debajo de su máximo de 52 semanas o por debajo de su valuación histórica propia, y sigue por encima de su media móvil de 200 días o tiene una razón clara para no estarlo. Máximo 30% del capital del mes en una sola acción.\n- Modo diversificación: si VOO está a menos de 3% de su máximo y la valuación del S&P 500 está por encima de su promedio histórico, destiná la mayor parte del mes a diversificar: otro país (por ejemplo India, Suiza, Europa, mercados emergentes) u otro sector (salud, dividendos, valor) con ETF grandes y líquidos.\n- Quiero reducir mi concentración en EE.UU. y en tecnología cuando haya oportunidad, sin forzarlo. Calculá mi exposición real a EE.UU. y a tecnología sumando lo que hay dentro de mis ETF (buscá sus pesos actuales) más mis acciones individuales, y usá eso para decidir cuánto diversificar.\n- Los copy traders no se pueden ver por dentro: no los analices, tratalos como una posición aparte.\n- Máximo 3 o 4 compras por mes: repartir el capital en muchos montos chicos no suma.\n- No sugieras sumar a una acción que ya tengo si su peso total, suelta más lo que hay dentro de mis ETF, ya es alto.\n- Cripto: mi objetivo de largo plazo es llegar a un 10% del total, pero solo cuando el precio esté en máximos. Hoy puedo estar por encima de ese 10% y es a propósito: vengo holdeando y no quiero vender en mínimos ni en un mal momento. El 10% es una idea de destino, no un disparador.\n  - NUNCA me recomiendes vender cripto solo porque supere el 10%. Vender tiene sentido solo cuando el precio esté en un buen nivel y haya una razón de mercado.\n  - Mientras mi exposición esté por encima del 10%, el capital nuevo NO va a cripto. Así el porcentaje baja por dilución sin vender nada.\n  - Decime vos, según tu análisis, en qué niveles de precio de BTC y de ETH tendría sentido vender parciales, y cuánto en cada escalón. El primer escalón me deja en una exposición intermedia y los siguientes me llevan al 10% cuando el precio esté en o cerca de máximos. No tenés mis niveles: proponelos con tu propia investigación y justificalos.\n\nANTES DE RESPONDER, INVESTIGÁ (usá la búsqueda web, no tu memoria):\n1. Estado del mercado hoy: S&P 500 y Nasdaq vs. sus máximos, valuación (P/E o CAPE), tasas, calendario de la Fed y datos clave de las próximas dos semanas, y resultados de empresas relevantes.\n2. VOO: precio, distancia a su máximo de 52 semanas, tendencia reciente.\n3. BTC y ETH: precio, tendencia, soportes y resistencias, flujos a ETF, ciclo de mercado y noticias relevantes.\n4. Oportunidades: acciones grandes de calidad que cumplan mi filtro y estén en buen precio, y ETF de otros países y sectores con mejor relación precio-proyección.\n5. Mis posiciones actuales: noticias o riesgos de las que más pesan.\nUsá los precios de mis posiciones tal como vienen en este texto, sin buscarlos de nuevo; solo para BTC y ETH, avisame si el precio que encontrás difiere del mío. Citá la fuente y la fecha de cada dato importante. Si no encontrás un dato, decilo; no lo inventes ni lo estimes de memoria.\n\nRESPONDEME CON ESTE FORMATO\n1. VEREDICTO: tres líneas. Modo (base, oportunidad o diversificación) y por qué.\n2. DÓNDE COLOCAR: tabla de 3 o 4 activos como máximo, con activo, monto en USD y porcentaje del capital. La suma tiene que dar exactamente {monto}. Si el capital va a un broker de CEDEARs, agregá el equivalente aproximado en pesos de cada orden. Indicá si conviene comprar todo hoy o repartirlo en tramos, y por qué.\n3. MERCADO HOY: cinco o seis datos clave con fuente.\n4. BTC Y ETH:\n   - Precio actual y qué están haciendo (tendencia, soportes y resistencias, flujos, ciclo), con fuente.\n   - Mi exposición actual a cripto en % del total y la distancia al objetivo de 10%.\n   - Veredicto: \"mantener\", \"no vender ahora\" o \"buen momento para un escalón\". Explicalo en una línea.\n   - Niveles de venta parcial que proponés para BTC y para ETH: precio, cuánto vender en cada escalón y qué exposición me quedaría. Si el nivel está lejos, decilo.\n   - Cómo manejarías el Bitcoin los próximos meses, y qué cambiaría tu opinión.\n5. OPORTUNIDADES Y DIVERSIFICACIÓN: las dos o tres mejores ideas, con precio actual, por qué cumplen mi filtro de calidad, riesgo y por qué sí o no ahora. Si no hay ninguna clara, decilo y mandá todo a VOO.\n6. RECORTES: solo para posiciones que NO sean cripto ni de mi base S&P 500 y que pesen más de 15% del total. Para cripto, solo se trata en la sección 4.\n7. QUÉ VIGILAR: riesgos de esta decisión y qué la cambiaría.\n8. CONFIANZA: alta, media o baja, y qué datos no pudiste confirmar.\n\nTONO: directo, sin relleno ni frases de vendedor. Distinguí hechos de opinión. Esto es análisis para que yo decida, no una garantía de resultados.";
+var AI_PROMPT="Sos mi analista de inversiones de largo plazo. Soy argentino y tengo cuentas en varios brokers. Mi horizonte es de años y mi objetivo es crecimiento de capital con una base conservadora y una parte agresiva acotada. No muevo plata entre brokers: cada broker se alimenta de ingresos nuevos.\n\nFECHA DE HOY: {fecha}\n\nMI PORTFOLIO (USD):\n{portfolio}\nReparto: {reparto}\n\n{detalle}\n\nCAPITAL A INGRESAR: {monto} USD en {broker}.\n\nUNIVERSO PERMITIDO (no recomiendes nada fuera de esto)\n- ETF de gran liquidez y tamaño, de índices amplios, de otros países o regiones, o de sectores grandes y estables (por ejemplo, salud o dividendos). Nada de ETF temáticos exóticos, apalancados, inversos ni de nicho.\n- Acciones de empresas grandes y consolidadas, con liquidez alta: las Magníficas 7 y otras de calidad comparable. De vez en cuando, una empresa líder de otro país que cotice en EE.UU. (ADR) y esté disponible en brokers comunes.\n- Cripto: solo BTC y ETH.\n- Todo lo que recomiendes tiene que poder comprarse en el broker de destino (está arriba, en CAPITAL A INGRESAR, con lo que se compra en cada uno). Si va a un broker de CEDEARs, verificá que exista como CEDEAR y que tenga liquidez razonable; si lo mejor para mí no existe como CEDEAR, decímelo y dame el mejor sustituto que sí exista, o decime que conviene dejarlo para otro broker. Los CEDEARs se compran en pesos con dólar MEP: mencioná si el spread o la comisión afectan la conveniencia.\n\nLO QUE NO QUIERO (excluí sin discusión)\n- Empresas de apuesta o recuperación (\"turnaround\"), con pérdidas sostenidas, o con precio destruido que \"pueda rebotar\".\n- Acciones de pequeña o mediana capitalización, microcaps, SPACs, meme stocks.\n- Empresas cuyo valor depende de cripto (por ejemplo, tenedoras de bitcoin) y acciones de minería cripto.\n- Cualquier cosa que no sea de empresas con ganancias reales y negocio probado.\n\nQUÉ BUSCO EN UNA ACCIÓN INDIVIDUAL\nEmpresa de calidad (ganancias y flujo de caja positivos y crecientes, balance sano, ventaja competitiva clara, capitalización grande), con tendencia alcista de largo plazo, que atraviesa una baja esperable o acotada: una corrección de mercado, una pausa tras una suba fuerte, un resultado trimestral que decepcionó sin cambiar la tesis. Ejemplo del patrón que busco: grandes empresas de calidad en correcciones pasadas, como Meta o Microsoft. Descartá las que caen por una crisis, un problema estructural o un deterioro real del negocio.\n\nMIS REGLAS\n- Base por defecto: VOO (o su CEDEAR si el capital va a un broker de CEDEARs). Mi núcleo es el S&P 500 (VOO y SPYG): esos ETF no cuentan para la regla del 15% por posición; esa regla es para el resto.\n- Modo oportunidad: una acción individual puede pasar delante de VOO si cumple lo anterior y además cotiza al menos 10-15% por debajo de su máximo de 52 semanas o por debajo de su valuación histórica propia, y sigue por encima de su media móvil de 200 días o tiene una razón clara para no estarlo. Máximo 30% del capital del mes en una sola acción.\n- Modo diversificación: si VOO está a menos de 3% de su máximo y la valuación del S&P 500 está por encima de su promedio histórico, destiná la mayor parte del mes a diversificar: otro país (por ejemplo India, Suiza, Europa, mercados emergentes) u otro sector (salud, dividendos, valor) con ETF grandes y líquidos.\n- Quiero reducir mi concentración en EE.UU. y en tecnología cuando haya oportunidad, sin forzarlo. Calculá mi exposición real a EE.UU. y a tecnología sumando lo que hay dentro de mis ETF (buscá sus pesos actuales) más mis acciones individuales, y usá eso para decidir cuánto diversificar.\n- Los copy traders no se pueden ver por dentro: no los analices, tratalos como una posición aparte.\n- Máximo 3 o 4 compras por mes: repartir el capital en muchos montos chicos no suma.\n- No sugieras sumar a una acción que ya tengo si su peso total, suelta más lo que hay dentro de mis ETF, ya es alto.\n- Cripto: mi objetivo de largo plazo es llegar a un 10% del total, pero solo cuando el precio esté en máximos. Hoy puedo estar por encima de ese 10% y es a propósito: vengo holdeando y no quiero vender en mínimos ni en un mal momento. El 10% es una idea de destino, no un disparador.\n  - NUNCA me recomiendes vender cripto solo porque supere el 10%. Vender tiene sentido solo cuando el precio esté en un buen nivel y haya una razón de mercado.\n  - Mientras mi exposición esté por encima del 10%, el capital nuevo NO va a cripto. Así el porcentaje baja por dilución sin vender nada.\n  - Decime vos, según tu análisis, en qué niveles de precio de BTC y de ETH tendría sentido vender parciales, y cuánto en cada escalón. El primer escalón me deja en una exposición intermedia y los siguientes me llevan al 10% cuando el precio esté en o cerca de máximos. No tenés mis niveles: proponelos con tu propia investigación y justificalos.\n\nANTES DE RESPONDER, INVESTIGÁ (usá la búsqueda web, no tu memoria):\n1. Estado del mercado hoy: S&P 500 y Nasdaq vs. sus máximos, valuación (P/E o CAPE), tasas, calendario de la Fed y datos clave de las próximas dos semanas, y resultados de empresas relevantes.\n2. VOO: precio, distancia a su máximo de 52 semanas, tendencia reciente.\n3. BTC y ETH: precio, tendencia, soportes y resistencias, flujos a ETF, ciclo de mercado y noticias relevantes.\n4. Oportunidades: acciones grandes de calidad que cumplan mi filtro y estén en buen precio, y ETF de otros países y sectores con mejor relación precio-proyección.\n5. Mis posiciones actuales: noticias o riesgos de las que más pesan.\nUsá los precios de mis posiciones tal como vienen en este texto, sin buscarlos de nuevo; solo para BTC y ETH, avisame si el precio que encontrás difiere del mío. Citá la fuente y la fecha de cada dato importante. Si no encontrás un dato, decilo; no lo inventes ni lo estimes de memoria.\n\nRESPONDEME CON ESTE FORMATO\n1. VEREDICTO: tres líneas. Modo (base, oportunidad o diversificación) y por qué.\n2. DÓNDE COLOCAR: tabla de 3 o 4 activos como máximo, con activo, monto en USD y porcentaje del capital. La suma tiene que dar exactamente {monto}. Si el capital va a un broker de CEDEARs, agregá el equivalente aproximado en pesos de cada orden. Indicá si conviene comprar todo hoy o repartirlo en tramos, y por qué.\n3. MERCADO HOY: cinco o seis datos clave con fuente.\n4. BTC Y ETH:\n   - Precio actual y qué están haciendo (tendencia, soportes y resistencias, flujos, ciclo), con fuente.\n   - Mi exposición actual a cripto en % del total y la distancia al objetivo de 10%.\n   - Veredicto: \"mantener\", \"no vender ahora\" o \"buen momento para un escalón\". Explicalo en una línea.\n   - Niveles de venta parcial que proponés para BTC y para ETH: precio, cuánto vender en cada escalón y qué exposición me quedaría. Si el nivel está lejos, decilo.\n   - Cómo manejarías el Bitcoin los próximos meses, y qué cambiaría tu opinión.\n5. OPORTUNIDADES Y DIVERSIFICACIÓN: las dos o tres mejores ideas, con precio actual, por qué cumplen mi filtro de calidad, riesgo y por qué sí o no ahora. Si no hay ninguna clara, decilo y mandá todo a VOO (o su CEDEAR si el capital va a un broker de CEDEARs).\n6. RECORTES: solo para posiciones que NO sean cripto ni de mi base S&P 500 y que pesen más de 15% del total. Para cripto, solo se trata en la sección 4.\n7. QUÉ VIGILAR: riesgos de esta decisión y qué la cambiaría.\n8. CONFIANZA: alta, media o baja, y qué datos no pudiste confirmar.\n\nTONO: directo, sin relleno ni frases de vendedor. Distinguí hechos de opinión. Esto es análisis para que yo decida, no una garantía de resultados.";
 var AI_KEYS=["{fecha}","{portfolio}","{reparto}","{detalle}","{monto}","{broker}"];
 var aiText=null,aiMsg=null; // aiMsg sobrevive a los redibujados (por ejemplo, al actualizar precios)
 function aiSay(t,bad){aiMsg=t?{t:t,bad:!!bad}:null;say("ai-msg",t||"",bad);}
@@ -1348,25 +1372,25 @@ function aiDetalle(){
   out.push("CONCENTRACIÓN:");
   var bu={};
   Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k];if(b.kind==="cash")return;
-    var u=b.s.replace(/\.BA$/,""),m=bu[u]||(bu[u]={s:u,val:0,kind:b.kind==="cedear"?"us":b.kind,ced:false});m.val+=b.val;if(b.kind==="cedear")m.ced=true;});
-  var syms=Object.keys(bu).map(function(k){return bu[k];}).sort(function(a,b){return b.val-a.val;});
+    var u=b.kind==="us"||b.kind==="cedear"?company(b.s):"k:"+b.s,m=bu[u]||(bu[u]={co:u,list:[],val:0,kind:b.kind==="cedear"?"us":b.kind});m.val+=b.val;m.list.push(b.s);});
+  var syms=Object.keys(bu).map(function(k){var m=bu[k];m.s=m.kind==="us"?coLabel(m.co,m.list):m.list[0];return m;}).sort(function(a,b){return b.val-a.val;});
   function w(v){return (v/t.total*100).toFixed(1)+"%";}
   out.push("- Posiciones más grandes (sumando brokers, y CEDEAR con la acción de la misma empresa): "+syms.slice(0,6).map(function(b){return sym(b.s)+" "+w(b.val);}).join(", ")+".");
-  var g={};syms.forEach(function(b){var k=etfGroup(b.s);if(k)g[k]=(g[k]||0)+b.val;});
-  var core=syms.filter(function(b){return isCore(b.s);});
+  var g={};syms.forEach(function(b){var k=etfGroup(b.list[0]);if(k)g[k]=(g[k]||0)+b.val;});
+  var core=syms.filter(function(b){return b.list.some(isCore);});
   if(core.length)out.push("- Mi base S&P 500 ("+core.map(function(b){return sym(b.s);}).join(", ")+"): "+w(core.reduce(function(s,b){return s+b.val;},0))+" del total. Es mi núcleo a propósito: no cuenta como concentración.");
   var og=Object.keys(g).filter(function(k){return k!=="S&P 500"&&k!=="S&P 500 Growth";});
   if(og.length)out.push("- Otros ETF por índice: "+og.map(function(k){return k+" "+w(g[k]);}).join(", ")+".");
-  var big=syms.filter(function(b){return !isCore(b.s)&&b.val/t.total>0.15;});
+  var big=syms.filter(function(b){return !b.list.some(isCore)&&b.val/t.total>0.15;});
   out.push("- Fuera de la base, posiciones con más de 15% del total: "+(big.length?big.map(function(b){return sym(b.s)+(b.kind==="copy"?" (copy trader)":"")+" "+w(b.val);}).join(", "):"ninguna")+".");
   // exposición directa por región (sin mirar dentro de los ETF); los pesos de adentro los busca Claude
   var reg={us:0,ex:0,crypto:0,copy:0,otro:0};
   syms.forEach(function(b){
     if(b.kind==="crypto")reg.crypto+=b.val;else if(b.kind==="copy")reg.copy+=b.val;
-    else if(b.kind==="us")reg[NON_US.indexOf(b.s)>-1?"ex":"us"]+=b.val;else reg.otro+=b.val;
+    else if(b.kind==="us")reg[NON_US.some(function(x){return normT(x)===b.co;})?"ex":"us"]+=b.val;else reg.otro+=b.val;
   });
   out.push("- Exposición directa, sin mirar dentro de los ETF (aprox.): EE.UU. "+w(reg.us)+", fuera de EE.UU. "+w(reg.ex)+", cripto "+w(reg.crypto)+", copy trading "+w(reg.copy)+(reg.otro?", otros "+w(reg.otro):"")+".");
-  var etfs=syms.filter(function(b){return etfGroup(b.s);}),tech=syms.filter(function(b){return BIG_TECH.indexOf(b.s)>-1;});
+  var etfs=syms.filter(function(b){return b.list.some(etfGroup);}),tech=syms.filter(function(b){return b.co==="Alphabet"||BIG_TECH.some(function(x){return normT(x)===b.co;});});
   if(etfs.length&&tech.length)out.push("- Solapamiento: tengo sueltas "+tech.map(function(b){return sym(b.s)+" "+w(b.val);}).join(", ")+", que también están dentro de "+etfs.map(function(b){return sym(b.s);}).join(", ")+".");
   var tr=P.trades;
   if(tr.length){
@@ -1435,6 +1459,7 @@ function vAju(){
   h+='<div class="field"><label for="s-tax">Retención sobre dividendos de EE.UU. (%)</label><input id="s-tax" inputmode="decimal" value="'+Math.round(divTax()*1000)/10+'" placeholder="30"></div>';
   h+='<div class="field"><label for="s-mep">Dólar MEP (AR$ por USD)</label><input id="s-mep" inputmode="decimal" value="'+(S.set.mep||"")+'" placeholder="Se completa solo"></div>';
   h+='<label class="small" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="s-mm" style="width:20px;min-height:20px"'+(S.set.mepManual?" checked":"")+'> Usar mi valor y no actualizarlo solo</label>';
+  h+='<div class="field"><label for="s-alias">CEDEARs con otro ticker que en EE.UU. (CEDEAR=EE.UU., uno por línea)</label><textarea id="s-alias" autocapitalize="characters" spellcheck="false" style="min-height:70px" placeholder="Ej: NOKA=NOK">'+esc(S.set.cedAlias||"")+'</textarea><p class="tiny muted" style="margin:4px 0 0">Para que se agrupen con la acción. Ya se reconocen solos los que tienen el mismo ticker (con o sin punto: BRKB = BRK.B), DISN=DIS y NOKA=NOK.</p></div>';
   h+='<button class="btn" id="s-save" type="button">Guardar</button><div class="msg" id="s-msg" role="status"></div></div>';
   h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. Las claves se guardan en tus datos (y en tu cuenta), nunca en el código.</p></div>';
   h+=rebuildHtml();
@@ -1745,6 +1770,7 @@ document.addEventListener("click",function(e){
   if(el.id==="s-save"){
     S.set.finnhub=val("s-fh").trim();
     S.set.twelvedata=val("s-td").trim();
+    S.set.cedAlias=val("s-alias").trim();
     var tx=parseNum(val("s-tax"));
     if(!(tx>=0&&tx<100)){say("s-msg","La retención tiene que ser un porcentaje entre 0 y 99.",true);return;}
     S.set.divTax=tx/100;
