@@ -188,8 +188,14 @@ function migrateAmounts(o){
   });
   return n;
 }
+// activos que quedaron sin ninguna operación (un símbolo mal tipeado, un CEDEAR cargado por error): se borran
+function cleanOrphans(o){
+  var used={},n=0;o.tx.forEach(function(t){used[t.s]=1;});
+  Object.keys(o.assets||{}).forEach(function(k){if(!used[k]&&o.assets[k].kind!=="copy"){delete o.assets[k];n++;}});
+  return n;
+}
 function load(){
-  try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r),b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}migrateCedears(o);migrateAmounts(o);return o;}}catch(e){memOnly=true;}
+  try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r),b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}migrateCedears(o);migrateAmounts(o);cleanOrphans(o);return o;}}catch(e){memOnly=true;}
   return blank();
 }
 var S=load();
@@ -794,11 +800,13 @@ function vDetail(){
   h+='<div class="legend" style="margin-top:8px">';
   if(p){
     var avg=p.known&&p.c>0?p.c/p.q:null;
-    h+=r("Cantidad abierta",qtyFmt(p.q))+r("Precio actual",pxHtml(p))+(avg!=null?r("Precio promedio de compra",money(avg)):"")+r("Valor",usd(p.val))+(p.pnlPct!=null?r("Ganancia abierta",'<span class="'+cls(p.pnl)+'">'+usd(p.pnl)+" ("+pct(p.pnlPct,true)+")</span>"):"");
-  }else if(cp)h+=r("Abierta el",esc(cp.first))+r("Cerrada el",esc(cp.last));
+    // primero la plata (valor y ganancias), después los precios y al final el size
+    h+=r("Valor",usd(p.val))+(p.pnlPct!=null?r("Ganancia abierta",'<span class="'+cls(p.pnl)+'">'+usd(p.pnl)+" ("+pct(p.pnlPct,true)+")</span>"):"");
+  }else if(cp)h+=r("Abierta el",esc(fdate(cp.first)))+r("Cerrada el",esc(fdate(cp.last)));
   var rp=p||cp;
   if(rp&&rp.sold>0)h+=r("Ganancia realizada (cerradas)",rp.realUsd!=null?'<span class="'+cls(rp.realUsd)+'">'+usd(rp.realUsd)+(rp.soldCost>0?" ("+pct(rp.real/rp.soldCost*100,true)+")":"")+"</span>":'<span class="muted">falta algún precio</span>');
   if(dvp>0)h+=r("Dividendos cobrados (est.)",'<span class="up">'+usd(dvp)+"</span>");
+  if(p)h+=r("Precio actual",pxHtml(p))+(avg!=null?r("Precio promedio de compra",money(avg)):"")+r("Cantidad abierta",qtyFmt(p.q)+" unidades");
   h+="</div></div>";
   if(msg)h+='<div class="msg '+(/^No se puede|^Al /.test(msg)?"down":"up")+'" role="status">'+esc(msg)+"</div>";
   // posiciones abiertas: una por compra
@@ -850,7 +858,11 @@ function vDetail(){
 function openLot(){if(!closing||!detail)return null;return lotsOf(detail.a,detail.s).open.filter(function(l){return l.id===closing.lot;})[0]||null;}
 function fdate(d){var p=String(d).split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:esc(d);}
 function closeQty(q,pc){return pc>=100?q:Math.round(q*pc/100*1e8)/1e8;}
-function closeInfo(q,s,pc){return pc>0&&pc<=100?"Vendés "+qtyFmt(closeQty(q,pc))+" de "+qtyFmt(q)+" "+esc(sym(s))+(pc>=100?": esta posición queda cerrada.":"; el resto sigue abierta."):"Poné un porcentaje entre 0 y 100.";}
+function closeInfo(q,s,pc){
+  if(!(pc>0&&pc<=100))return "Poné un porcentaje entre 0 y 100.";
+  var a=S.assets[s]||{},cq=closeQty(q,pc),v=a.price!=null?cq*a.price:null;
+  return "Vendés "+(v!=null?"≈ "+(a.ccy==="ARS"?ars(v):usd(v,2))+" (":"")+qtyFmt(cq)+" de "+qtyFmt(q)+" unidades"+(v!=null?")":"")+(pc>=100?": esta posición queda cerrada.":"; el resto sigue abierta.");
+}
 function estBuys(){return S.tx.filter(function(t){return t.t==="buy"&&t.pe;}).sort(function(x,y){return x.d<y.d?1:x.d>y.d?-1:y.id-x.id;});}
 // todas las compras con precio estimado, para ponerles el precio real una por una
 function vEst(){
@@ -861,7 +873,7 @@ function vEst(){
   if(!list.length)h+='<p class="small up" style="margin:12px 0 0">Listo: todas tus compras tienen precio real.</p>';
   list.forEach(function(t){
     var as=S.assets[t.s]||{ccy:"USD"};
-    h+='<div class="lot"><div class="small"><b>'+symHtml(t.s)+"</b> · "+esc(t.a)+'</div><div class="small">Compra '+qtyFmt(t.q)+" a "+(as.ccy==="ARS"?ars(t.p):usd(t.p))+' (est.)<div class="tiny muted">'+esc(t.d)+"</div></div>";
+    h+='<div class="lot"><div class="small"><b>'+symHtml(t.s)+"</b> · "+esc(t.a)+'</div><div class="small">Compra ≈ '+(as.ccy==="ARS"?ars(t.q*t.p):usd(t.q*t.p,2))+" ("+qtyFmt(t.q)+" u.) a "+(as.ccy==="ARS"?ars(t.p):usd(t.p))+' (est.)<div class="tiny muted">'+esc(fdate(t.d))+"</div></div>";
     h+=editing&&editing.id===t.id?editBox(t):'<div class="lotbtns">'+editBtn(t.id)+"</div>";
     h+="</div>";
   });
@@ -880,8 +892,8 @@ function vBro(){
     var v=t.byAcct[a]||0;
     h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+'</b> <span class="muted small">'+(t.total?(v/t.total*100).toFixed(1):0)+"%</span></span></div><div style='margin-top:6px'>";
     mine.forEach(function(p){
-      h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Ver operaciones de '+esc(sym(p.s))+' en '+esc(a)+'"><span><span class="sym">'+esc(sym(p.s))+'</span> <span class="muted small num">'+(p.asset.kind==="copy"?"valor al "+esc(copyLast(p.s)||"—"):qtyFmt(p.q)+" × "+pxHtml(p))+'</span></span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
-        +'<span class="tiny muted">'+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
+      h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Ver operaciones de '+esc(sym(p.s))+' en '+esc(a)+'"><span class="sym">'+esc(sym(p.s))+'</span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
+        +'<span class="tiny muted num">'+(p.asset.kind==="copy"?"valor al "+esc(fdate(copyLast(p.s)||"")):qtyFmt(p.q)+" u. × "+pxHtml(p))+" · "+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
     });
     h+="</div></div>";
   });
@@ -911,7 +923,7 @@ function vMov(){
   var cts=copyTraders(),ctSel=kind==="copy"&&cts.indexOf(psym)>-1?psym:(cts[0]||"__new");
   h+='<div class="field"><label for="f-s" id="l-s">Símbolo</label><select id="f-ct" hidden>'+cts.map(function(c){return '<option value="'+esc(c)+'"'+(c===ctSel?" selected":"")+">"+esc(c)+"</option>";}).join("")+'<option value="__new"'+(ctSel==="__new"?" selected":"")+'>+ Nuevo trader…</option></select><input id="f-s" list="syms" autocapitalize="characters" autocomplete="off" placeholder="Ej: VOO, BTC, NVDA" value="'+esc(sym(psym))+'"><datalist id="syms">'+Object.keys(S.assets).map(sym).filter(function(s,i,l){return l.indexOf(s)===i;}).map(function(s){return '<option value="'+esc(s)+'">';}).join("")+"</datalist></div></div></div>";
   h+='<div class="grid2"><div class="field" id="w-q"><label for="f-q" id="l-q">Cantidad</label><input id="f-q" inputmode="decimal" placeholder="Ej: 3 o 0,05"></div>';
-  h+='<div class="field" id="w-p"><label for="f-p" id="l-p">Precio por unidad (opcional)</label><input id="f-p" inputmode="decimal" placeholder="Opcional"></div></div>';
+  h+='<div class="field" id="w-p"><label for="f-p" id="l-p">Precio por unidad (opcional)</label><input id="f-p" inputmode="decimal" placeholder="Ej: 698,32"></div></div>';
   h+='<p class="tiny muted" id="f-units" style="margin:-4px 0 0"></p>';
   h+='<div class="field"><label for="f-d" id="l-d">Fecha</label><input id="f-d" type="date" value="'+today()+'"></div>';
   h+='<div class="grid2" id="w-sell" hidden><div class="field"><label for="f-p2">Precio de venta por unidad</label><input id="f-p2" inputmode="decimal" placeholder="Ej: 180"></div>';
@@ -924,9 +936,10 @@ function describeTx(t){
   if(t.kind==="flow")return (t.amt>0?"Aporte ":"Retiro ")+usd(Math.abs(t.amt),0)+" · "+esc(t.a||"");
   var ka=(S.assets[t.s]||{}).kind;
   if(ka==="copy")return (t.t==="buy"?"Agregaste ":"Retiraste ")+usd(t.u)+" · "+esc(t.s)+" · "+esc(t.a);
-  if(t.t==="buy"&&t.u!=null&&(ka==="us"||ka==="crypto"))return "Compra "+usd(t.u,2)+" de "+symHtml(t.s)+(t.p!=null?" a "+usd(t.p):"")+" · "+esc(t.a);
-  var a=S.assets[t.s]||{ccy:"USD"};
+  var a=S.assets[t.s]||{ccy:"USD"},mny=function(v){return a.ccy==="ARS"?ars(v):usd(v,2);};
   var px=t.p!=null?" a "+(a.ccy==="ARS"?ars(t.p):usd(t.p)):"";
+  var amt=t.t==="buy"&&t.u!=null?t.u:t.p!=null?t.q*t.p:null; // compra: lo invertido; venta: lo recibido
+  if(amt!=null)return (t.t==="buy"?"Compra ":"Venta ")+mny(amt)+" de "+symHtml(t.s)+" ("+qtyFmt(t.q)+" u.)"+px+" · "+esc(t.a);
   return (t.t==="buy"?"Compra ":"Venta ")+qtyFmt(t.q)+" "+symHtml(t.s)+px+" · "+esc(t.a);
 }
 function histHtml(){
@@ -1301,7 +1314,7 @@ document.addEventListener("click",function(e){
   if(el.id==="b-imp"){
     var raw=val("b-box").trim();
     try{var o=JSON.parse(raw);if(!o||!Array.isArray(o.tx)||!Array.isArray(o.accounts))throw new Error("formato");
-      var b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}migrateCedears(o);migrateAmounts(o);S=o;save();msg="";render();
+      var b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}migrateCedears(o);migrateAmounts(o);cleanOrphans(o);S=o;save();msg="";render();
     }catch(x){say("b-msg","Eso no parece una copia válida. Pegá el texto completo que copiaste.",true);}
     return;
   }
@@ -1335,7 +1348,7 @@ window.App={
     if(!o||!Array.isArray(o.tx)||!Array.isArray(o.accounts))return;
     if(first&&(S.tx.length||S.flows.length)){try{localStorage.setItem(KEY+"-backup",JSON.stringify(S));}catch(e){}}
     var b=blank();for(var k in b){if(o[k]===undefined)o[k]=b[k];}
-    var fixed=migrateCedears(o)+migrateAmounts(o);
+    var fixed=migrateCedears(o)+migrateAmounts(o)+cleanOrphans(o);
     S=o;confirmKey=null;
     if(fixed)save();else try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){memOnly=true;} // lo reparado también se sube a la cuenta
     if(opened&&!typing())render();
