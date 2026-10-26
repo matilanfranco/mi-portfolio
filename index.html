@@ -766,6 +766,33 @@ function perf(broker){
   r.bench=b?benchOf(f,b.px):null;r.benchAdj=b&&b.adj;r.benchMissing=!(S.set.twelvedata||"").trim();
   return r;
 }
+// Rendimiento ponderado en el tiempo (TWR), como la cuotaparte de un fondo: cada día rinde
+// (valor de hoy − plata que entró hoy + dividendos de hoy) ÷ valor de ayer, y los días se encadenan.
+// No importa cuánta plata pusiste ni cuándo: mide cuánto rindió lo que tenías en cada momento.
+// La plata que entra o sale cada día sale de las operaciones (compras − ventas), no de los aportes estimados.
+function txFlowsByDay(){
+  var m={};
+  S.tx.forEach(function(t){
+    var as=S.assets[t.s]||{kind:"us",ccy:"USD"};if(as.kind==="manual")return;
+    var v=t.t==="buy"?(t.u!=null?t.u:t.p!=null?t.q*t.p:null):(t.p!=null?t.q*t.p:null),vu=v!=null?toUsd(as,v):null;
+    if(vu!=null)m[t.d]=(m[t.d]||0)+(t.t==="buy"?vu:-vu);
+  });
+  return m;
+}
+// devuelve un punto por foto diaria con el rendimiento acumulado en % (el primero es 0)
+function twrSeries(keys){
+  var ev=divEvents(),fl=txFlowsByDay(),fd=Object.keys(fl),idx=1,out=[];
+  keys.forEach(function(k,i){
+    if(i){
+      var p=keys[i-1],a=S.snaps[p],b=S.snaps[k],flow=0;
+      fd.forEach(function(d){if(d>p&&d<=k)flow+=fl[d];});
+      var div=divSum(ev,function(e){return e.d>p&&e.d<=k;});
+      if(a.t>0){var r=(b.t-flow+div)/a.t;if(isFinite(r)&&r>0)idx*=r;}
+    }
+    out.push({d:k,v:(idx-1)*100});
+  });
+  return out;
+}
 function signUsd(v){return (v>0?"+":"")+usd(v);}
 
 /* ---------- vistas ---------- */
@@ -773,7 +800,7 @@ function pnlHtml(p){return p.pnlPct!=null?'<span class="'+cls(p.pnlPct)+'">'+pct
 function pxHtml(p){var a=p.asset;if(a.price==null)return '<span class="down">sin precio</span>';return a.ccy==="ARS"?ars(a.price):usd(a.price,a.price<10?4:2);}
 
 function migNoteHtml(){return S.migNote?'<div class="banner"><p style="margin:0 0 8px">'+esc(S.migNote)+'</p><button class="btn sm" type="button" data-mignote="1">Entendido</button></div>':"";}
-// "Rendimiento histórico": cuánto ganaste con tus operaciones, separado en realizado, abierto y dividendos, y contra el S&P 500
+// "Rendimiento histórico": cuánto ganaste con tus operaciones (realizado, abierto y dividendos) sobre tu plata neta puesta
 function stratCard(P){
   function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
   var h='<div class="card"><div class="row"><h2>Rendimiento histórico</h2>'+(P.first?'<span class="muted small">desde '+fdate(P.first)+"</span>":"")+"</div>";
@@ -781,16 +808,7 @@ function stratCard(P){
   h+='<p class="small muted" style="margin:4px 0 0">'+(P.pct!=null?'<span class="'+cls(P.pct)+'">'+pct(P.pct,true)+"</span> sobre tu plata neta puesta":P.cost>0?"Sacaste más plata de la que pusiste: el % no aplica.":"Cargá operaciones con precio para ver tu resultado.")+"</p>";
   if(P.net>0)h+='<p class="tiny muted" style="margin:4px 0 0">Pusiste neto '+usd(P.net,0)+" (compras − ventas) · hoy vale "+usd(P.val,0)+(P.div?" + "+usd(P.div,0)+" de dividendos":"")+"</p>";
   h+='<div class="legend" style="margin-top:12px">'+r("Realizada (posiciones cerradas)",signUsd(P.real),cls(P.real))+r("Abierta (sin realizar)",signUsd(P.open),cls(P.open))+r("Dividendos (est.)",signUsd(P.div),cls(P.div))+"</div>";
-  h+='<div class="legend" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">';
-  h+=r("Rendimiento anual (TIR)",P.irr!=null?pct(P.irr,true)+" por año":"—",cls(P.irr));
-  if(P.bench){
-    var dif=P.total-P.bench.gain;
-    h+=r("S&P 500 con la misma plata",signUsd(P.bench.gain)+(P.bench.irr!=null?" · "+pct(P.bench.irr,true)+" por año":""),cls(P.bench.gain));
-    h+='<div class="row small"><span><b>'+(dif>=0?"Le ganás al S&P 500":"El S&P 500 te gana")+'</b></span><span class="num '+cls(dif)+'"><b>'+signUsd(dif)+"</b></span></div>";
-  }else h+=r("S&P 500 con la misma plata",P.benchMissing?"cargá tu clave de Twelve Data":"calculando…");
-  h+="</div>";
   var notes=[];
-  if(P.bench)notes.push("La comparación simula que cada compra la hacías en VOO el mismo día y cada venta o dividendo lo sacabas de ahí"+(P.benchAdj?", con sus dividendos reinvertidos.":"."));
   if(P.missing)notes.push(P.missing+" operación(es) sin precio no entran en la cuenta.");
   if(estBuys().length)notes.push("Hay compras con precio estimado: revisalas en Brokers para que el resultado sea exacto.");
   if(notes.length)h+='<p class="tiny muted" style="margin:10px 0 0">'+notes.join(" ")+"</p>";
@@ -817,9 +835,8 @@ function chartCard(){
   var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series==="gan"?"gan":"val";
   if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
   // la ganancia suma los dividendos cobrados hasta cada día
-  var ev=ser==="gan"&&divIncluded()?divEvents():[];
-  // rendimiento de cada día: valor − plata neta puesta hasta ese día + dividendos cobrados (realizado y abierto juntos)
-  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
+  // Rendimiento: TWR acumulado en % desde el primer día del período elegido
+  var pts=ser==="gan"?twrSeries(keys):keys.map(function(k){return {d:k,v:S.snaps[k].t};});
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
@@ -842,12 +859,10 @@ function chartCard(){
     h+='<path d="'+area+'" fill="'+col+'" opacity=".10"/><path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2" stroke-linejoin="round"/>';
     h+='<circle cx="'+X(pts.length-1).toFixed(1)+'" cy="'+Y(last).toFixed(1)+'" r="3.5" fill="'+col+'"/>';
     h+='<text x="'+pl+'" y="'+(H-4)+'">'+esc(pts[0].d.slice(5))+'</text><text x="'+(W-pr)+'" y="'+(H-4)+'" text-anchor="end">'+esc(pts[pts.length-1].d.slice(5))+"</text>";
-    h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+usd(max-padv,0)+'</text></svg>';
+    h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+(ser==="gan"?pct(max-padv,true):usd(max-padv,0))+'</text></svg>';
     var ch=last-first;
-    // la ganancia arranca cerca de cero: su % se calcula sobre lo aportado, no sobre el primer punto
-    // el rendimiento se mide sobre la plata neta puesta; el valor, contra el primer día
-    var base=ser==="gan"?pts[pts.length-1].f:Math.abs(first);
-    h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(base>0?pct(ch/base*100,true):"—")+")</span></div>";
+    if(ser==="gan")h+='<div class="row small" style="margin-top:6px"><span class="muted">Rendimiento desde '+fdate(pts[0].d)+'</span><span class="'+cls(ch)+' num"><b>'+pct(ch,true)+"</b></span></div>";
+    else h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+fdate(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(Math.abs(first)>0?pct(ch/Math.abs(first)*100,true):"—")+")</span></div>";
     if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
   }
   return h+"</div>";
