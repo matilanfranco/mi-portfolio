@@ -10,9 +10,20 @@ const Anthropic = require("@anthropic-ai/sdk").default || require("@anthropic-ai
 
 // clave pública de la app web de Firebase (la misma de index.html): sirve para validar la sesión, no da acceso a datos
 const FIREBASE_WEB_KEY = "AIzaSyCpQEmyxq9_B_k7hlfrjs5W9CM9P9uP5GM";
-const MODEL = "claude-opus-5-5";
-// precios de lista de Claude Opus 5.5 (USD por millón de tokens) y de la búsqueda web (USD por búsqueda)
-const PRICE = { in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5, search: 0.01 };
+// niveles elegibles en Ajustes: modelo, esfuerzo y cantidad de búsquedas web. Precios de lista en USD por millón de tokens
+// (caché leída al 10% de la entrada, escrita al 125%); la búsqueda web cuesta US$0,01 cada una.
+// Haiku 5.5 no tiene la búsqueda web con filtrado dinámico ni respaldo automático ante rechazos: usa la versión básica.
+const TIERS = {
+  eco: { model: "claude-haiku-5-5", effort: "medium", searches: 6, search: "web_search_20250305", fallbacks: false,
+    price: { in: 0.1, out: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    // Haiku 5.5 cobra más cuando el pedido supera los 100K tokens de entrada
+    priceLong: { in: 0.5, out: 2.5, cacheRead: 0.05, cacheWrite: 0.625 } },
+  bal: { model: "claude-sonnet-5-5", effort: "medium", searches: 6, search: "web_search_20260209", fallbacks: true,
+    price: { in: 2, out: 10, cacheRead: 0.2, cacheWrite: 2.5 } },
+  max: { model: "claude-opus-5-5", effort: "high", searches: 10, search: "web_search_20260209", fallbacks: true,
+    price: { in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5 } },
+};
+const SEARCH_PRICE = 0.01;
 // el plan Hobby de Vercel corta la función a los 300 s: se cierra prolijo antes, con lo que haya
 const TIME_LIMIT_MS = 280000;
 
@@ -28,14 +39,15 @@ async function userIdFromToken(idToken) {
   return j && j.users && j.users[0] ? j.users[0].localId : null;
 }
 
-function costOf(u) {
+// costo de una respuesta (una ronda); con precio por tramos, según el tamaño de la entrada de esa ronda
+function costOf(u, tier) {
   const searches = (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
+  const inTotal = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  const P = tier.priceLong && inTotal > 100000 ? tier.priceLong : tier.price;
   return (
-    ((u.input_tokens || 0) * PRICE.in +
-      (u.output_tokens || 0) * PRICE.out +
-      (u.cache_read_input_tokens || 0) * PRICE.cacheRead +
-      (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite) / 1e6 +
-    searches * PRICE.search
+    ((u.input_tokens || 0) * P.in + (u.output_tokens || 0) * P.out +
+      (u.cache_read_input_tokens || 0) * P.cacheRead + (u.cache_creation_input_tokens || 0) * P.cacheWrite) / 1e6 +
+    searches * SEARCH_PRICE
   );
 }
 
@@ -48,6 +60,7 @@ module.exports = async function (req, res) {
   }
   const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
   const prompt = String(body.prompt || "");
+  const tier = TIERS[body.tier] || TIERS.bal;
   if (!prompt.trim() || prompt.length > 60000) { res.status(400).json({ status: "error", message: "Prompt vacío o demasiado largo." }); return; }
   const auth = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   const uid = auth ? await userIdFromToken(auth).catch(function () { return null; }) : null;
@@ -62,22 +75,23 @@ module.exports = async function (req, res) {
   const messages = [{ role: "user", content: [{ type: "text", text: prompt, cache_control: { type: "ephemeral" } }] }];
   const total = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } };
   const sources = {};
-  let searches = 0, model = MODEL, partial = false, stopReason = null, stream = null;
+  let searches = 0, model = tier.model, partial = false, stopReason = null, stream = null, cost = 0;
   const timer = setTimeout(function () { partial = true; if (stream) stream.abort(); }, TIME_LIMIT_MS);
 
   try {
     // la búsqueda web corre del lado de Anthropic; si su ciclo interno llega al límite, la respuesta queda en
     // pause_turn y se retoma reenviando el turno del asistente tal cual
     for (let round = 0; round < 4 && !partial; round++) {
-      stream = client.beta.messages.stream({
-        model: MODEL,
+      const params = {
+        model: tier.model,
         max_tokens: 32000,
-        output_config: { effort: "high" },
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default", // si un filtro de seguridad declina, se reintenta en el modelo que Anthropic recomienda
-        tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 10 }],
+        output_config: { effort: tier.effort },
+        tools: [{ type: tier.search, name: "web_search", max_uses: tier.searches }],
         messages: messages,
-      });
+      };
+      // si un filtro de seguridad declina, se reintenta en el modelo que Anthropic recomienda (no existe para Haiku)
+      if (tier.fallbacks) { params.betas = ["server-side-fallback-2026-07-01"]; params.fallbacks = "default"; }
+      stream = client.beta.messages.stream(params);
       stream.on("streamEvent", function (ev) {
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") send({ t: "text", v: ev.delta.text });
         else if (ev.type === "content_block_start" && ev.content_block.type === "server_tool_use") { searches++; send({ t: "search", n: searches }); }
@@ -88,6 +102,7 @@ module.exports = async function (req, res) {
       model = msg.model || model;
       stopReason = msg.stop_reason;
       const u = msg.usage || {};
+      cost += costOf(u, tier);
       ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].forEach(function (k) { total[k] += u[k] || 0; });
       total.server_tool_use.web_search_requests += (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
       (msg.content || []).forEach(function (b) {
@@ -110,7 +125,7 @@ module.exports = async function (req, res) {
   send({
     t: "done", model: model, stop: stopReason, partial: partial,
     searches: total.server_tool_use.web_search_requests || searches,
-    cost: Math.round(costOf(total) * 1000) / 1000,
+    cost: Math.round(cost * 1000) / 1000,
     usage: total,
     sources: Object.keys(sources).slice(0, 40).map(function (u) { return { url: u, title: sources[u] }; }),
   });
