@@ -94,6 +94,10 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--sans)}
 .tbl td,.tbl th{padding:7px 0;border-top:1px solid var(--line);text-align:right}
 .tbl td:first-child,.tbl th:first-child{text-align:left}
 .tbl th{font-weight:500;color:var(--muted);border-top:0}
+.mrow{display:grid;grid-template-columns:44px 1fr 92px;gap:8px;align-items:center;padding:3px 0}
+.mrow .num{text-align:right}
+.mbar{height:8px;border-radius:4px;background:var(--surface2);overflow:hidden}
+.mbar>i{display:block;height:100%;border-radius:4px}
 .sortbtn{background:none;border:0;padding:4px 0;font:inherit;color:inherit;cursor:pointer;min-height:32px}
 .sortbtn.on{color:var(--fg);font-weight:600}
 .sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -669,25 +673,138 @@ function rebuildHtml(){
   return h+"</div>";
 }
 
+/* ---------- rendimiento histórico ----------
+   Sale directo de las operaciones (no de los aportes estimados): ganancia realizada de cada cierre,
+   ganancia abierta de cada compra que sigue abierta y dividendos. Efectivo y valores manuales no entran
+   (no tienen costo). Los CEDEARs se pasan a USD con el dólar MEP actual. */
+function dayDiff(a,b){return Math.round((Date.parse(b+"T12:00:00Z")-Date.parse(a+"T12:00:00Z"))/864e5);}
+function strat(broker){
+  var keys={},r={real:0,open:0,div:0,val:0,costOpen:0,costClosed:0,trades:[],closes:[],missing:0,first:null};
+  S.tx.forEach(function(t){if(!broker||t.a===broker)keys[t.a+"|"+t.s]=[t.a,t.s];});
+  Object.keys(keys).forEach(function(k){
+    var a=keys[k][0],s=keys[k][1],as=S.assets[s]||{kind:"us",ccy:"USD"};
+    if(as.kind==="manual"||as.kind==="cash")return;
+    var L=lotsOf(a,s);
+    if(L.first&&(!r.first||L.first<r.first))r.first=L.first;
+    L.closes.forEach(function(c){
+      var ru=c.real!=null?toUsd(as,c.real):null,cu=c.cost!=null?toUsd(as,c.cost):null;
+      if(ru==null||cu==null){r.missing++;return;}
+      r.real+=ru;r.costClosed+=cu;r.closes.push({d:c.d,real:ru,cost:cu});
+      // un retiro de copy trading no es un trade
+      if(as.kind!=="copy")r.trades.push({s:s,a:a,bd:c.bd,d:c.d,real:ru,cost:cu,pct:cu>0?ru/cu*100:null,days:dayDiff(c.bd,c.d)});
+    });
+    L.open.forEach(function(l){
+      var cr=l.cost!=null?l.cost*l.q/l.q0:null,v=as.price!=null?l.q*as.price:null;
+      var vu=v!=null?toUsd(as,v):null,cu=cr!=null?toUsd(as,cr):null;
+      if(vu==null||cu==null){r.missing++;return;}
+      r.open+=vu-cu;r.costOpen+=cu;r.val+=vu;
+    });
+  });
+  // los dividendos son ingreso aparte del valor de las posiciones
+  r.div=divSum(divEvents(),function(e){return !broker||e.a===broker;});
+  r.total=r.real+r.open+r.div;r.cost=r.costOpen+r.costClosed;r.pct=r.cost>0?r.total/r.cost*100:null;
+  return r;
+}
+// flujos de plata de tus operaciones: compras (salen), ventas y dividendos (entran)
+function stratFlows(broker){
+  var f=[];
+  S.tx.forEach(function(t){
+    if(broker&&t.a!==broker)return;
+    var as=S.assets[t.s]||{kind:"us",ccy:"USD"};if(as.kind==="manual"||as.kind==="cash")return;
+    if(t.t==="buy"){var c=t.u!=null?t.u:t.p!=null?t.q*t.p:null,cu=c!=null?toUsd(as,c):null;if(cu!=null)f.push({d:t.d,v:-cu});}
+    else if(t.p!=null){var pu=toUsd(as,t.q*t.p);if(pu!=null)f.push({d:t.d,v:pu});}
+  });
+  divEvents().forEach(function(e){if(!broker||e.a===broker)f.push({d:e.d,v:e.usd});});
+  return f.sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;});
+}
+// rendimiento anual (TIR): la tasa que hace que los flujos más el valor de hoy den cero; tiene en cuenta cuándo entró cada peso
+function xirr(f){
+  if(f.length<2||!f.some(function(x){return x.v<0;})||!f.some(function(x){return x.v>0;}))return null;
+  var t0=Date.parse(f[0].d+"T12:00:00Z");
+  function npv(r){var s=0;f.forEach(function(x){s+=x.v/Math.pow(1+r,(Date.parse(x.d+"T12:00:00Z")-t0)/31536e6);});return s;}
+  var lo=-0.9999,hi=100,nlo=npv(lo);
+  if(nlo*npv(hi)>0)return null;
+  for(var i=0;i<200;i++){var m=(lo+hi)/2,nm=npv(m);if(nlo*nm<=0)hi=m;else{lo=m;nlo=nm;}}
+  return (lo+hi)/2*100;
+}
+// S&P 500 con la misma plata: cada compra se hace en VOO el mismo día y cada venta o dividendo se saca de VOO
+function benchOf(flows,ser){
+  if(!ser||!flows.length)return null;
+  var units=0,ok=true;
+  flows.forEach(function(x){var px=pxOn(ser,x.d);if(!(px>0)){ok=false;return;}units+=-x.v/px;});
+  var last=Object.keys(ser).sort().pop(),pxNow=last?ser[last]:null;
+  if(!ok||!(pxNow>0))return null;
+  var val=units*pxNow,gain=val;flows.forEach(function(x){gain+=x.v;});
+  return {val:val,gain:gain,irr:xirr(flows.concat([{d:today(),v:val}]))};
+}
+// precios diarios de VOO para la comparación (con dividendos reinvertidos si Twelve Data lo permite):
+// se guardan en este dispositivo, no en la cuenta, y se actualizan una vez por día
+var BKEY="mi-portfolio-bench",benchBusy=false;
+function benchSeries(from){
+  var b=null;try{b=JSON.parse(localStorage.getItem(BKEY)||"null");}catch(e){}
+  var key=(S.set.twelvedata||"").trim();
+  if(key&&!benchBusy&&from&&(!b||b.d!==today()||b.from>from)){
+    benchBusy=true;
+    var url="https://api.twelvedata.com/time_series?symbol=VOO&interval=1day&start_date="+addDays(from,-10)+"&end_date="+today()+"&outputsize=5000&order=asc&apikey="+encodeURIComponent(key);
+    var get=function(adj){return getJson(url+(adj?"&adjust=all":""),20000).then(function(j){if(!j||j.status==="error"||!Array.isArray(j.values))throw new Error((j&&j.message)||"sin datos");return j.values;});};
+    get(true).then(function(v){return {v:v,adj:true};},function(){return get(false).then(function(v){return {v:v,adj:false};});}).then(function(r){
+      var px={};r.v.forEach(function(x){var c=Number(x.close);if(c>0)px[String(x.datetime).slice(0,10)]=c;});
+      try{localStorage.setItem(BKEY,JSON.stringify({d:today(),from:addDays(from,-10),adj:r.adj,px:px}));}catch(e){}
+      benchBusy=false;if(opened&&(tab==="res"||tab==="sta"||tab==="bro"))render();
+    },function(){benchBusy=false;});
+  }
+  return b&&b.px?b:null;
+}
+// todo el rendimiento junto, para no recalcular en cada tarjeta
+function perf(broker){
+  var r=strat(broker),f=stratFlows(broker);
+  r.irr=xirr(f.concat([{d:today(),v:r.val}]));
+  var b=benchSeries(r.first);
+  r.bench=b?benchOf(f,b.px):null;r.benchAdj=b&&b.adj;r.benchMissing=!(S.set.twelvedata||"").trim();
+  return r;
+}
+function signUsd(v){return (v>0?"+":"")+usd(v);}
+
 /* ---------- vistas ---------- */
 function pnlHtml(p){return p.pnlPct!=null?'<span class="'+cls(p.pnlPct)+'">'+pct(p.pnlPct,true)+"</span>":"";}
 function pxHtml(p){var a=p.asset;if(a.price==null)return '<span class="down">sin precio</span>';return a.ccy==="ARS"?ars(a.price):usd(a.price,a.price<10?4:2);}
 
 function migNoteHtml(){return S.migNote?'<div class="banner"><p style="margin:0 0 8px">'+esc(S.migNote)+'</p><button class="btn sm" type="button" data-mignote="1">Entendido</button></div>':"";}
+// "Rendimiento histórico": cuánto ganaste con tus operaciones, separado en realizado, abierto y dividendos, y contra el S&P 500
+function stratCard(P){
+  function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
+  var h='<div class="card"><div class="row"><h2>Rendimiento histórico</h2>'+(P.first?'<span class="muted small">desde '+fdate(P.first)+"</span>":"")+"</div>";
+  h+='<div class="big num '+cls(P.total)+'" style="margin-top:8px">'+signUsd(P.total)+"</div>";
+  h+='<p class="small muted" style="margin:4px 0 0">'+(P.pct!=null?'<span class="'+cls(P.pct)+'">'+pct(P.pct,true)+"</span> sobre lo que invertiste en tus operaciones ("+usd(P.cost,0)+")":"Cargá operaciones con precio para ver tu resultado.")+"</p>";
+  h+='<div class="legend" style="margin-top:12px">'+r("Realizada (posiciones cerradas)",signUsd(P.real),cls(P.real))+r("Abierta (sin realizar)",signUsd(P.open),cls(P.open))+r("Dividendos (est.)",signUsd(P.div),cls(P.div))+"</div>";
+  h+='<div class="legend" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">';
+  h+=r("Rendimiento anual (TIR)",P.irr!=null?pct(P.irr,true)+" por año":"—",cls(P.irr));
+  if(P.bench){
+    var dif=P.total-P.bench.gain;
+    h+=r("S&P 500 con la misma plata",signUsd(P.bench.gain)+(P.bench.irr!=null?" · "+pct(P.bench.irr,true)+" por año":""),cls(P.bench.gain));
+    h+='<div class="row small"><span><b>'+(dif>=0?"Le ganás al S&P 500":"El S&P 500 te gana")+'</b></span><span class="num '+cls(dif)+'"><b>'+signUsd(dif)+"</b></span></div>";
+  }else h+=r("S&P 500 con la misma plata",P.benchMissing?"cargá tu clave de Twelve Data":"calculando…");
+  h+="</div>";
+  var notes=[];
+  if(P.bench)notes.push("La comparación simula que cada compra la hacías en VOO el mismo día y cada venta o dividendo lo sacabas de ahí"+(P.benchAdj?", con sus dividendos reinvertidos.":"."));
+  if(P.missing)notes.push(P.missing+" operación(es) sin precio no entran en la cuenta.");
+  if(estBuys().length)notes.push("Hay compras con precio estimado: revisalas en Brokers para que el resultado sea exacto.");
+  if(notes.length)h+='<p class="tiny muted" style="margin:10px 0 0">'+notes.join(" ")+"</p>";
+  return h+"</div>";
+}
 function vRes(){
   var ps=positions(),t=totals(ps);
   if(!ps.length){
     return '<div class="card empty"><h2>Todavía no hay posiciones</h2><p class="muted small">Cargá lo que tenés en cada broker desde <b>Mover</b>: elegí el broker, “Compra”, el símbolo y la cantidad. El precio promedio es opcional, pero con él se calcula tu ganancia.</p><button class="btn" data-go="mov" type="button">Cargar mi primera posición</button></div>';
   }
-  var dvAll=divSum(divEvents()),dv=divIncluded()?dvAll:0,flows=netFlows(),perf=S.flows.length?t.total-flows+dv:null;
-  var dayPct=t.dayBase?t.day/t.dayBase*100:null;
+  var P=perf(),dayPct=t.dayBase?t.day/t.dayBase*100:null;
   var h=migNoteHtml()+'<div class="card"><div class="muted small">Total en USD</div><div class="big num">'+usd(t.total)+'</div>';
   h+='<div class="row small" style="margin-top:8px"><span class="'+cls(t.day)+' num">Hoy '+(t.dayBase?usd(t.day)+" ("+pct(dayPct,true)+")":"—")+'</span>';
-  if(perf!=null)h+='<span class="'+cls(perf)+' num">Ganancia total'+(flowsEst()?" (est.)":"")+" "+usd(perf)+"</span>";
+  h+='<span class="'+cls(P.total)+' num">Resultado '+signUsd(P.total)+(P.pct!=null?" ("+pct(P.pct,true)+")":"")+"</span>";
   h+="</div>";
-  if(dvAll>0)h+='<div class="row small" style="margin-top:4px"><span class="muted">'+(dv?"Incluye dividendos (est.)":"Dividendos (est., no sumados: cargaste aportes reales)")+'</span><span class="num up">'+usd(dvAll)+"</span></div>";
   if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
   h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
+  h+=stratCard(P);
   h+=chartCard();
   h+=allocCard(t);
   return h;
@@ -696,15 +813,21 @@ function chartCard(){
   var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series;
   if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
   // la ganancia suma los dividendos cobrados hasta cada día
-  var ev=ser==="gan"&&divIncluded()?divEvents():[];
-  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
+  var ev=ser==="gan"&&divIncluded()?divEvents():[],pts;
+  if(ser==="real"){
+    // realizado acumulado: un punto por día desde la primera operación; solo cambia cuando cerrás una posición
+    var st=strat(),cl=st.closes.sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;}),days=[],ci=0,cum=0,cc=0;
+    if(cl.length)for(var dd=st.first,end=today();dd<=end;dd=addDays(dd,1))days.push(dd);
+    pts=days.map(function(d){while(ci<cl.length&&cl[ci].d<=d){cum+=cl[ci].real;cc+=cl[ci].cost;ci++;}return {d:d,v:cum,f:cc};});
+    if(r!=="all")pts=pts.slice(-Number(r));
+  }else pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
-  [["val","Valor"],["gan","Ganancia (valor − aportes)"]].forEach(function(o){h+='<button class="chip" type="button" data-series="'+o[0]+'" aria-pressed="'+(ser===o[0])+'">'+o[1]+"</button>";});
+  [["val","Valor"],["gan","Ganancia (valor − aportes)"],["real","Realizado"]].forEach(function(o){h+='<button class="chip" type="button" data-series="'+o[0]+'" aria-pressed="'+(ser===o[0])+'">'+o[1]+"</button>";});
   h+="</div>";
   if(pts.length<2){
-    h+='<p class="muted small" style="margin:14px 0 0">El gráfico se arma con una foto por día: cada vez que abrís la app guarda el valor de hoy. Con 2 días ya aparece la línea.</p>';
+    h+='<p class="muted small" style="margin:14px 0 0">'+(ser==="real"?"Todavía no cerraste ninguna posición: acá vas a ver cómo crece tu cuenta solo con el profit de tus operaciones.":"El gráfico se arma con una foto por día: cada vez que abrís la app guarda el valor de hoy. Con 2 días ya aparece la línea.")+"</p>";
   }else{
     var W=320,H=140,pl=6,pr=6,pt=10,pb=18,min=Infinity,max=-Infinity;
     pts.forEach(function(p){if(p.v<min)min=p.v;if(p.v>max)max=p.v;});
@@ -723,8 +846,10 @@ function chartCard(){
     h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+usd(max-padv,0)+'</text></svg>';
     var ch=last-first;
     // la ganancia arranca cerca de cero: su % se calcula sobre lo aportado, no sobre el primer punto
-    var base=ser==="gan"?pts[pts.length-1].f:Math.abs(first);
+    // el realizado se mide sobre lo invertido en las posiciones cerradas en ese período
+    var base=ser==="gan"?pts[pts.length-1].f:ser==="real"?pts[pts.length-1].f-pts[0].f:Math.abs(first);
     h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(base>0?pct(ch/base*100,true):"—")+")</span></div>";
+    if(ser==="real")h+='<p class="muted tiny" style="margin:8px 0 0">Solo sube o baja cuando cerrás una posición: es cómo creció tu cuenta con el profit de tus operaciones.</p>';
     if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
   }
   return h+"</div>";
@@ -890,7 +1015,10 @@ function vBro(){
     var mine=ps.filter(function(p){return p.a===a;}).sort(function(x,y){return (y.val||0)-(x.val||0);});
     if(!mine.length)return;
     var v=t.byAcct[a]||0;
-    h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+'</b> <span class="muted small">'+(t.total?(v/t.total*100).toFixed(1):0)+"%</span></span></div><div style='margin-top:6px'>";
+    var Q=perf(a);
+    h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+'</b> <span class="muted small">'+(t.total?(v/t.total*100).toFixed(1):0)+"%</span></span></div>";
+    // resultado en este broker (realizado + abierto + dividendos) y contra el S&P 500 con la misma plata
+    h+='<div class="row tiny" style="margin-top:4px"><span class="muted">Resultado'+(Q.bench?" · vs S&P 500":"")+'</span><span class="num"><span class="'+cls(Q.total)+'">'+signUsd(Q.total)+(Q.pct!=null?" ("+pct(Q.pct,true)+")":"")+"</span>"+(Q.bench?' · <span class="'+cls(Q.total-Q.bench.gain)+'">'+signUsd(Q.total-Q.bench.gain)+"</span>":"")+"</span></div><div style='margin-top:6px'>";
     mine.forEach(function(p){
       h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Ver operaciones de '+esc(sym(p.s))+' en '+esc(a)+'"><span class="sym">'+esc(sym(p.s))+'</span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
         +'<span class="tiny muted num">'+(p.asset.kind==="copy"?"valor al "+esc(fdate(copyLast(p.s)||"")):qtyFmt(p.q)+" u. × "+pxHtml(p))+" · "+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
@@ -953,49 +1081,139 @@ function histHtml(){
   }).join("");
 }
 function vSta(){
-  var ps=positions(),t=totals(ps);
-  if(!ps.length)return '<div class="card empty"><h2>Sin datos todavía</h2><p class="muted small">Las estadísticas aparecen cuando cargues posiciones.</p></div>';
-  // orden elegido tocando los encabezados (dir 1 = ascendente); sin ganancia conocida va siempre al final
-  var so=S.ui.staSort||{k:"val",dir:-1};
-  function gain(b){return b.costKnown&&b.cost>0?(b.val-b.cost)/b.cost*100:null;}
-  function th(k,l){var on=so.k===k;return '<th aria-sort="'+(on?(so.dir>0?"ascending":"descending"):"none")+'"><button class="sortbtn'+(on?" on":"")+'" type="button" data-sort="'+k+'">'+l+(on?(so.dir>0?" ▲":" ▼"):"")+"</button></th>";}
-  var h='<div class="card"><h2>Posiciones sumando todos los brokers</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr>'+th("sym","Activo")+th("val","Valor")+"<th>Peso</th>"+th("gan","Ganancia")+"</tr>";
-  var arr=Object.keys(t.bySym).map(function(k){return t.bySym[k];}).sort(function(x,y){
-    if(so.k==="sym")return so.dir*(sym(x.s).localeCompare(sym(y.s))||x.s.localeCompare(y.s));
-    var vx=so.k==="gan"?gain(x):x.val,vy=so.k==="gan"?gain(y):y.val;
-    if(vx==null||vy==null)return vx==null&&vy==null?0:vx==null?1:-1;
-    return so.dir*(vx-vy);
-  });
-  arr.forEach(function(b){
-    var w=b.val/t.total*100,g=gain(b);
-    h+="<tr><td><b>"+symHtml(b.s)+'</b></td><td class="num">'+usd(b.val,0)+'</td><td class="num '+(w>15&&b.kind!=="cash"?"down":"")+'">'+w.toFixed(1)+'%</td><td class="num '+cls(g)+'">'+(g==null?"—":pct(g,true))+"</td></tr>";
-  });
-  h+='</table></div><p class="tiny muted" style="margin:10px 0 0">En rojo: una sola posición pesa más del 15% del total. La ganancia se muestra solo si cargaste el precio de compra.</p></div>';
-  // rendimiento
-  var keys=Object.keys(S.snaps).sort(),best=null,worst=null,peak=0,dd=0;
-  for(var i=0;i<keys.length;i++){
-    var s=S.snaps[keys[i]],adj=s.t-(s.f||0);
-    if(s.t>peak)peak=s.t;if(peak>0){var cur=(s.t-peak)/peak;if(cur<dd)dd=cur;}
-    if(i>0){var p=S.snaps[keys[i-1]],base=p.t;if(base>0){var r=(s.t-p.t-((s.f||0)-(p.f||0)))/base*100;if(best===null||r>best.r)best={r:r,d:keys[i]};if(worst===null||r<worst.r)worst={r:r,d:keys[i]};}}
-    void adj;
+  var ps=positions(),t=totals(ps),P=perf(),T=P.trades;
+  if(!ps.length&&!T.length)return '<div class="card empty"><h2>Sin datos todavía</h2><p class="muted small">Las estadísticas aparecen cuando cargues posiciones.</p></div>';
+  function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
+  function avg(a,f){return a.length?a.reduce(function(s,x){return s+f(x);},0)/a.length:null;}
+  var h="";
+  // 1) operaciones cerradas: ¿cómo te viene yendo?
+  h+='<div class="card"><h2>Operaciones cerradas</h2>';
+  if(!T.length)h+='<p class="small muted" style="margin:6px 0 0">Todavía no hay posiciones cerradas con precio de compra y de venta.</p>';
+  else{
+    var w=T.filter(function(x){return x.real>0;}),l=T.filter(function(x){return x.real<=0;});
+    var sw=w.reduce(function(s,x){return s+x.real;},0),sl=l.reduce(function(s,x){return s+x.real;},0);
+    var hw=avg(w,function(x){return x.days;}),hl=avg(l,function(x){return x.days;});
+    h+='<div class="legend" style="margin-top:8px">';
+    h+=r("Trades cerrados",T.length)+r("Ganadores / perdedores",w.length+" / "+l.length);
+    h+=r("% de aciertos",pct(w.length/T.length*100),w.length/T.length>=0.5?"up":"down");
+    h+=r("Resultado realizado",signUsd(sw+sl),cls(sw+sl));
+    if(w.length)h+=r("Ganancia promedio (ganadores)",signUsd(sw/w.length)+" · "+pct(avg(w,function(x){return x.pct;}),true),"up");
+    if(l.length)h+=r("Pérdida promedio (perdedores)",signUsd(sl/l.length)+" · "+pct(avg(l,function(x){return x.pct;}),true),"down");
+    h+=r("Factor de ganancia (ganado ÷ perdido)",sl<0?(sw/-sl).toFixed(2):"sin pérdidas",sl<0?(sw/-sl>=1?"up":"down"):"up");
+    h+=r("Resultado promedio por trade",signUsd((sw+sl)/T.length),cls(sw+sl));
+    if(hw!=null)h+=r("Tiempo promedio ganadores",Math.round(hw)+" días");
+    if(hl!=null)h+=r("Tiempo promedio perdedores",Math.round(hl)+" días");
+    h+="</div>";
+    if(hw!=null&&hl!=null&&hl>hw*1.2)h+='<p class="tiny down" style="margin:10px 0 0">Mantenés las perdedoras más tiempo que las ganadoras ('+Math.round(hl)+" vs "+Math.round(hw)+" días): suele convenir cortar antes las pérdidas.</p>";
+    else if(hw!=null&&hl!=null&&hw>hl*1.2)h+='<p class="tiny up" style="margin:10px 0 0">Dejás correr las ganadoras más que las perdedoras ('+Math.round(hw)+" vs "+Math.round(hl)+" días): buena señal.</p>";
+    function tl(a,title){
+      var o='<p class="small" style="margin:14px 0 4px"><b>'+title+"</b></p>";
+      a.forEach(function(x){o+='<div class="row small"><span>'+symHtml(x.s)+' <span class="tiny muted">'+esc(x.a)+" · "+fdate(x.d)+'</span></span><span class="num '+cls(x.real)+'">'+signUsd(x.real)+(x.pct!=null?" ("+pct(x.pct,true)+")":"")+"</span></div>";});
+      return o;
+    }
+    var srt=T.slice().sort(function(x,y){return y.real-x.real;});
+    h+=tl(srt.slice(0,3),"Mejores trades")+tl(srt.slice(-3).reverse().filter(function(x){return x.real<0;}),"Peores trades");
   }
-  var flows=netFlows();
-  h+='<div class="card"><h2>Rendimiento</h2><div class="legend" style="margin-top:8px">';
-  h+='<div class="row small"><span class="muted">Días registrados</span><span class="num">'+keys.length+"</span></div>";
-  h+='<div class="row small"><span class="muted">Aportes netos '+(flowsEst()?"(estimados)":"registrados")+'</span><span class="num">'+(S.flows.length?usd(flows):"sin cargar")+"</span></div>";
-  var rz=0,rzN=0;positions().concat(closedPositions()).forEach(function(p){if(p.sold>0){if(p.realUsd!=null)rz+=p.realUsd;else rzN++;}});
-  if(rz||rzN)h+='<div class="row small"><span class="muted">Ganancia realizada en ventas'+(S.flows.length?" (ya incluida en la ganancia total)":"")+'</span><span class="num '+cls(rz)+'">'+usd(rz)+(rzN?" · "+rzN+" sin precio":"")+"</span></div>";
-  var dvAll=divSum(divEvents()),dv=divIncluded()?dvAll:0;
-  if(dvAll>0)h+='<div class="row small"><span class="muted">Dividendos cobrados (est., neto de '+Math.round(divTax()*100)+'% de retención)'+(dv?"":", no sumados")+'</span><span class="num up">'+usd(dvAll)+"</span></div>";
-  if(S.flows.length){var g=t.total-flows+dv;h+='<div class="row small"><span class="muted">Ganancia total'+(flowsEst()?" (estimada)":"")+(dv?" (valor − aportes + dividendos)":" (valor − aportes)")+'</span><span class="num '+cls(g)+'">'+usd(g)+(flows>0?" ("+pct(g/flows*100,true)+")":"")+"</span></div>";}
-  if(best)h+='<div class="row small"><span class="muted">Mejor día</span><span class="num up">'+pct(best.r,true)+" · "+esc(best.d.slice(5))+"</span></div>";
-  if(worst)h+='<div class="row small"><span class="muted">Peor día</span><span class="num down">'+pct(worst.r,true)+" · "+esc(worst.d.slice(5))+"</span></div>";
-  if(keys.length>1)h+='<div class="row small"><span class="muted">Mayor caída desde un máximo</span><span class="num down">'+pct(dd*100)+"</span></div>";
-  h+='</div><p class="tiny muted" style="margin:10px 0 0">Mejor y peor día descuentan los aportes que registraste. La historia arranca el día que empezaste a usar la app.</p></div>';
-  // por broker
-  h+='<div class="card"><h2>Por broker</h2><div class="legend">';
-  Object.keys(t.byAcct).sort(function(a,b){return t.byAcct[b]-t.byAcct[a];}).forEach(function(a){h+='<div class="row small"><span>'+esc(a)+'</span><span class="num">'+usd(t.byAcct[a],0)+" · "+(t.byAcct[a]/t.total*100).toFixed(1)+"%</span></div>";});
-  h+="</div></div>";
+  h+="</div>";
+  // 2) por año
+  var yr={};
+  P.closes.forEach(function(c){var y=c.d.slice(0,4);(yr[y]=yr[y]||{real:0,n:0,w:0,div:0}).real+=c.real;});
+  T.forEach(function(x){var y=yr[x.d.slice(0,4)];y.n++;if(x.real>0)y.w++;});
+  divEvents().forEach(function(e){var y=e.d.slice(0,4);(yr[y]=yr[y]||{real:0,n:0,w:0,div:0}).div+=e.usd;});
+  var ys=Object.keys(yr).sort().reverse();
+  if(ys.length){
+    h+='<div class="card"><h2>Resultado por año</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr><th>Año</th><th>Realizado</th><th>Trades</th><th>Aciertos</th><th>Dividendos</th></tr>';
+    ys.forEach(function(y){var o=yr[y];h+="<tr><td><b>"+y+'</b></td><td class="num '+cls(o.real)+'">'+signUsd(o.real)+'</td><td class="num">'+o.n+'</td><td class="num">'+(o.n?pct(o.w/o.n*100):"—")+'</td><td class="num up">'+usd(o.div)+"</td></tr>";});
+    h+="</table></div></div>";
+  }
+  // 3) realizado por mes (últimos 12)
+  if(P.closes.length){
+    var ms=[],now=today();for(var i=11;i>=0;i--){var dt=new Date(now.slice(0,7)+"-15T12:00:00Z");dt.setUTCMonth(dt.getUTCMonth()-i);ms.push(dt.toISOString().slice(0,7));}
+    var mv={};P.closes.forEach(function(c){var m=c.d.slice(0,7);mv[m]=(mv[m]||0)+c.real;});
+    var mx=Math.max.apply(null,ms.map(function(m){return Math.abs(mv[m]||0);}).concat([1]));
+    h+='<div class="card"><h2>Realizado por mes</h2><div style="margin-top:8px">';
+    ms.forEach(function(m){var v=mv[m]||0;h+='<div class="mrow"><span class="tiny muted">'+m.slice(5)+"/"+m.slice(2,4)+'</span><div class="mbar"><i style="width:'+(Math.abs(v)/mx*100).toFixed(1)+"%;background:var("+(v>=0?"--up":"--down")+')"></i></div><span class="tiny num '+cls(v)+'">'+(v?signUsd(v):"—")+"</span></div>";});
+    h+='</div><p class="tiny muted" style="margin:8px 0 0">Ganancia o pérdida de las posiciones que cerraste cada mes.</p></div>';
+  }
+  // 4) resultado por activo, abiertas y cerradas
+  var ra={};
+  Object.keys(posCore()).forEach(function(k){
+    var c=k.lastIndexOf("|"),a=k.slice(0,c),s=k.slice(c+1),as=S.assets[s]||{kind:"us",ccy:"USD"};
+    if(as.kind==="manual"||as.kind==="cash")return;
+    var o=ra[s]=ra[s]||{s:s,real:0,open:0,div:0,cost:0},L=lotsOf(a,s);
+    L.closes.forEach(function(x){if(x.real!=null){o.real+=toUsd(as,x.real)||0;o.cost+=toUsd(as,x.cost)||0;}});
+    L.open.forEach(function(x){if(x.cost!=null&&as.price!=null){var cr=x.cost*x.q/x.q0;o.open+=(toUsd(as,x.q*as.price)||0)-(toUsd(as,cr)||0);o.cost+=toUsd(as,cr)||0;}});
+  });
+  divEvents().forEach(function(e){if(ra[e.s])ra[e.s].div+=e.usd;});
+  var rs=S.ui.resSort||{k:"tot",dir:-1};
+  function rth(k,l){var on=rs.k===k;return '<th aria-sort="'+(on?(rs.dir>0?"ascending":"descending"):"none")+'"><button class="sortbtn'+(on?" on":"")+'" type="button" data-rsort="'+k+'">'+l+(on?(rs.dir>0?" ▲":" ▼"):"")+"</button></th>";}
+  var rl=Object.keys(ra).map(function(k){var o=ra[k];o.tot=o.real+o.open+o.div;return o;}).sort(function(x,y){
+    if(rs.k==="sym")return rs.dir*sym(x.s).localeCompare(sym(y.s));return rs.dir*(x[rs.k]-y[rs.k]);});
+  if(rl.length){
+    h+='<div class="card"><h2>Resultado por activo</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr>'+rth("sym","Activo")+rth("real","Realizado")+rth("open","Abierta")+rth("tot","Total")+"</tr>";
+    rl.forEach(function(o){h+="<tr><td><b>"+symHtml(o.s)+'</b></td><td class="num '+cls(o.real)+'">'+(o.real?signUsd(o.real):"—")+'</td><td class="num '+cls(o.open)+'">'+(o.open?signUsd(o.open):"—")+'</td><td class="num '+cls(o.tot)+'"><b>'+signUsd(o.tot)+"</b>"+(o.cost>0?'<div class="tiny">'+pct(o.tot/o.cost*100,true)+"</div>":"")+"</td></tr>";});
+    h+='</table></div><p class="tiny muted" style="margin:10px 0 0">Total = realizado + abierto + dividendos, sumando todos los brokers. El % es sobre lo que invertiste en ese activo.</p></div>';
+  }
+  // 5) posiciones abiertas
+  if(ps.length){
+  // orden elegido tocando los encabezados (dir 1 = ascendente); sin ganancia conocida va siempre al final
+    var so=S.ui.staSort||{k:"val",dir:-1};
+    function gain(b){return b.costKnown&&b.cost>0?(b.val-b.cost)/b.cost*100:null;}
+    function th(k,l){var on=so.k===k;return '<th aria-sort="'+(on?(so.dir>0?"ascending":"descending"):"none")+'"><button class="sortbtn'+(on?" on":"")+'" type="button" data-sort="'+k+'">'+l+(on?(so.dir>0?" ▲":" ▼"):"")+"</button></th>";}
+    h+='<div class="card"><h2>Posiciones abiertas (todos los brokers)</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr>'+th("sym","Activo")+th("val","Valor")+"<th>Peso</th>"+th("gan","Ganancia")+"</tr>";
+    var arr=Object.keys(t.bySym).map(function(k){return t.bySym[k];}).sort(function(x,y){
+      if(so.k==="sym")return so.dir*(sym(x.s).localeCompare(sym(y.s))||x.s.localeCompare(y.s));
+      var vx=so.k==="gan"?gain(x):x.val,vy=so.k==="gan"?gain(y):y.val;
+      if(vx==null||vy==null)return vx==null&&vy==null?0:vx==null?1:-1;
+      return so.dir*(vx-vy);
+    });
+    arr.forEach(function(b){
+      var w=b.val/t.total*100,g=gain(b);
+      h+="<tr><td><b>"+symHtml(b.s)+'</b></td><td class="num">'+usd(b.val,0)+'</td><td class="num '+(w>15&&b.kind!=="cash"?"down":"")+'">'+w.toFixed(1)+'%</td><td class="num '+cls(g)+'">'+(g==null?"—":pct(g,true))+"</td></tr>";
+    });
+    h+='</table></div><p class="tiny muted" style="margin:10px 0 0">En rojo: una sola posición pesa más del 15% del total. La ganancia se muestra solo si cargaste el precio de compra.</p></div>';
+  }
+  // 6) para revisar
+  var al=[];
+  ps.forEach(function(p){
+    if(p.asset.kind==="copy")return;
+    var old=lotsOf(p.a,p.s).open.filter(function(x){return x.cost!=null&&p.asset.price!=null&&dayDiff(x.d,today())>180&&x.q*p.asset.price<x.cost*x.q/x.q0;});
+    if(!old.length)return;
+    var cost=old.reduce(function(s,x){return s+x.cost*x.q/x.q0;},0),val=old.reduce(function(s,x){return s+x.q*p.asset.price;},0),loss=toUsd(p.asset,val-cost);
+    var age=Math.round(dayDiff(old.reduce(function(m,x){return x.d<m?x.d:m;},old[0].d),today())/30);
+    al.push(symHtml(p.s)+" en "+esc(p.a)+': <span class="down">'+signUsd(loss)+" ("+pct((val/cost-1)*100,true)+")</span> en compras de hace más de 6 meses (la más vieja, "+age+" meses).");
+  });
+  Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k],w=b.val/t.total*100;if(w>15&&b.kind!=="cash")al.push(symHtml(b.s)+" pesa "+w.toFixed(1)+"% de tu cartera: mucha concentración en un solo activo.");});
+  var nOdd=0;ps.forEach(function(p){lotsOf(p.a,p.s).open.forEach(function(x){if(pxOdd(p.asset,x.p))nOdd++;});});
+  if(nOdd)al.push(nOdd+" compra(s) con ⚠ precio dudoso: revisalas en Brokers.");
+  if(estBuys().length)al.push(estBuys().length+" compra(s) con precio estimado: el resultado no es exacto hasta que las corrijas.");
+  if(P.missing)al.push(P.missing+" operación(es) sin precio no entran en los cálculos.");
+  h+='<div class="card"><h2>Para revisar</h2>'+(al.length?'<div style="margin-top:6px">'+al.map(function(x){return '<p class="small" style="margin:8px 0 0">• '+x+"</p>";}).join("")+"</div>":'<p class="small up" style="margin:6px 0 0">Nada para revisar por ahora.</p>')+"</div>";
+  // 7) por broker: valor, resultado y contra el S&P 500
+  var brs=S.accounts.filter(function(a){return S.tx.some(function(x){return x.a===a;});});
+  if(brs.length){
+    h+='<div class="card"><h2>Por broker</h2><div style="margin-top:4px">';
+    brs.forEach(function(a){
+      var Q=perf(a),v=t.byAcct[a]||0;
+      h+='<div class="lot"><div class="row small"><b>'+esc(a)+'</b><span class="num">'+usd(v,0)+(t.total?' <span class="muted">'+(v/t.total*100).toFixed(1)+"%</span>":"")+"</span></div>";
+      h+='<div class="row tiny" style="margin-top:4px"><span class="muted">Resultado</span><span class="num '+cls(Q.total)+'">'+signUsd(Q.total)+(Q.pct!=null?" ("+pct(Q.pct,true)+")":"")+(Q.irr!=null?" · "+pct(Q.irr,true)+"/año":"")+"</span></div>";
+      if(Q.bench){var df=Q.total-Q.bench.gain;h+='<div class="row tiny"><span class="muted">vs S&P 500 con la misma plata</span><span class="num '+cls(df)+'">'+signUsd(df)+"</span></div>";}
+      h+="</div>";
+    });
+    h+="</div></div>";
+  }
+  // 8) días registrados
+  var keys=Object.keys(S.snaps).sort(),best=null,worst=null,peak=0,dd=0;
+  for(var i2=0;i2<keys.length;i2++){
+    var sn=S.snaps[keys[i2]];
+    if(sn.t>peak)peak=sn.t;if(peak>0){var cu=(sn.t-peak)/peak;if(cu<dd)dd=cu;}
+    if(i2>0){var pv=S.snaps[keys[i2-1]];if(pv.t>0){var rr=(sn.t-pv.t-((sn.f||0)-(pv.f||0)))/pv.t*100;if(best===null||rr>best.r)best={r:rr,d:keys[i2]};if(worst===null||rr<worst.r)worst={r:rr,d:keys[i2]};}}
+  }
+  h+='<div class="card"><h2>Día a día</h2><div class="legend" style="margin-top:8px">'+r("Días registrados",keys.length);
+  if(best)h+=r("Mejor día",pct(best.r,true)+" · "+fdate(best.d),"up");
+  if(worst)h+=r("Peor día",pct(worst.r,true)+" · "+fdate(worst.d),"down");
+  if(keys.length>1)h+=r("Mayor caída desde un máximo",pct(dd*100),"down");
+  h+='</div><p class="tiny muted" style="margin:10px 0 0">Mejor y peor día descuentan la plata que entró ese día.</p></div>';
   return h;
 }
 function cloudHtml(){
@@ -1197,6 +1415,10 @@ document.addEventListener("click",function(e){
   if(el.dataset.tab){tab=el.dataset.tab;msg="";confirmKey=null;detail=null;closing=null;editing=null;estView=false;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.go){tab=el.dataset.go;render();return;}
   if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
+  if(el.dataset.rsort){
+    var rk=el.dataset.rsort,rc=S.ui.resSort||{k:"tot",dir:-1};
+    S.ui.resSort=rc.k===rk?{k:rk,dir:-rc.dir}:{k:rk,dir:rk==="sym"?1:-1};save(true);render();return;
+  }
   if(el.dataset.sort){
     // otra columna: Activo arranca A→Z y el resto de mayor a menor; la misma columna invierte el orden
     var sk=el.dataset.sort,sc=S.ui.staSort||{k:"val",dir:-1};
