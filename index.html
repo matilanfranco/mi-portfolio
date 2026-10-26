@@ -100,6 +100,8 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--sans)}
 .mbar>i{display:block;height:100%;border-radius:4px}
 .tbl tr.grp td{border-top:2px solid var(--line);background:var(--surface2)}
 .tbl tr.sub td:first-child{padding-left:14px;color:var(--muted)}
+.wbar{display:inline-block;width:40px;height:4px;border-radius:2px;background:var(--surface2);vertical-align:middle;margin-left:3px;overflow:hidden}
+.wbar>i{display:block;height:100%;background:var(--accent)}
 .sortbtn{background:none;border:0;padding:4px 0;font:inherit;color:inherit;cursor:pointer;min-height:32px}
 .sortbtn.on{color:var(--fg);font-weight:600}
 .sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -1104,43 +1106,54 @@ function vSta(){
   function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
   function avg(a,f){return a.length?a.reduce(function(s,x){return s+f(x);},0)/a.length:null;}
   var h="";
-  // 1) tus activos: lo ganado en $, y en % lo abierto y el total (con las cerradas). Los ETF de índice se agrupan por etiqueta
+  // 1) tus activos: posición actual (valor y peso), lo ganado en $ y, en %, lo abierto y el total (con las cerradas).
+  // Los ETF del mismo índice se agrupan; los activos que ya no tenés van en un renglón aparte, abajo.
   var ra={};
   Object.keys(posCore()).forEach(function(k){
     var c=k.lastIndexOf("|"),a=k.slice(0,c),s=k.slice(c+1),as=S.assets[s]||{kind:"us",ccy:"USD"};
     if(as.kind==="manual"||as.kind==="cash")return;
-    var o=ra[s]=ra[s]||{s:s,real:0,open:0,div:0,costOpen:0,costClosed:0},L=lotsOf(a,s);
+    var o=ra[s]=ra[s]||{s:s,real:0,open:0,div:0,costOpen:0,costClosed:0,val:0},L=lotsOf(a,s);
     L.closes.forEach(function(x){if(x.real!=null&&x.cost!=null){o.real+=toUsd(as,x.real)||0;o.costClosed+=toUsd(as,x.cost)||0;}});
     L.open.forEach(function(x){if(x.cost!=null&&as.price!=null){var cr=x.cost*x.q/x.q0;o.open+=(toUsd(as,x.q*as.price)||0)-(toUsd(as,cr)||0);o.costOpen+=toUsd(as,cr)||0;}});
   });
+  ps.forEach(function(p){if(ra[p.s]&&p.val!=null)ra[p.s].val+=p.val;});
   divEvents().forEach(function(e){if(ra[e.s])ra[e.s].div+=e.usd;});
-  function fin(o){o.gan=o.real+o.open+o.div;o.op=o.costOpen>0?o.open/o.costOpen*100:null;o.tot=o.costOpen+o.costClosed>0?o.gan/(o.costOpen+o.costClosed)*100:null;return o;}
+  function fin(o){o.gan=o.real+o.open+o.div;o.op=o.costOpen>0?o.open/o.costOpen*100:null;o.tot=o.costOpen+o.costClosed>0?o.gan/(o.costOpen+o.costClosed)*100:null;o.w=t.total>0&&o.val>0?o.val/t.total*100:null;return o;}
   var items=[],groups={};
   Object.keys(ra).forEach(function(k){
     var o=fin(ra[k]),g=etfGroup(k);
     if(!g){items.push({one:o});return;}
-    var G=groups[g]||(groups[g]={label:g,members:[],real:0,open:0,div:0,costOpen:0,costClosed:0});
-    G.members.push(o);["real","open","div","costOpen","costClosed"].forEach(function(f){G[f]+=o[f];});
+    var G=groups[g]||(groups[g]={label:g,members:[],real:0,open:0,div:0,costOpen:0,costClosed:0,val:0});
+    G.members.push(o);["real","open","div","costOpen","costClosed","val"].forEach(function(f){G[f]+=o[f];});
   });
   Object.keys(groups).forEach(function(g){items.push({grp:fin(groups[g])});});
-  var rs=S.ui.resSort&&["sym","gan","op","tot"].indexOf(S.ui.resSort.k)>-1?S.ui.resSort:{k:"gan",dir:-1};
+  var rs=S.ui.resSort&&["sym","val","gan","op","tot"].indexOf(S.ui.resSort.k)>-1?S.ui.resSort:{k:"val",dir:-1};
   function key(o){return rs.k==="sym"?null:o[rs.k];}
   function cmp(x,y){
     if(rs.k==="sym"){var nx=x.label||sym(x.s),ny=y.label||sym(y.s);return rs.dir*nx.localeCompare(ny);}
     var vx=key(x),vy=key(y);if(vx==null||vy==null)return vx==null&&vy==null?0:vx==null?1:-1;return rs.dir*(vx-vy);
   }
-  items.sort(function(x,y){return cmp(x.one||x.grp,y.one||y.grp);});
+  var held=items.filter(function(it){return (it.one||it.grp).val>0;}),gone=items.filter(function(it){return !((it.one||it.grp).val>0);});
+  held.sort(function(x,y){return cmp(x.one||x.grp,y.one||y.grp);});
+  var wmax=Math.max.apply(null,held.map(function(it){return (it.one||it.grp).w||0;}).concat([1]));
   function rth(k,l){var on=rs.k===k;return '<th aria-sort="'+(on?(rs.dir>0?"ascending":"descending"):"none")+'"><button class="sortbtn'+(on?" on":"")+'" type="button" data-rsort="'+k+'">'+l+(on?(rs.dir>0?" ▲":" ▼"):"")+"</button></th>";}
-  function cells(o){return '<td class="num '+cls(o.gan)+'">'+signUsd(o.gan)+'</td><td class="num '+cls(o.op)+'">'+(o.op==null?"—":pct(o.op,true))+'</td><td class="num '+cls(o.tot)+'">'+(o.tot==null?"—":pct(o.tot,true))+"</td>";}
-  if(items.length){
-    h+='<div class="card"><h2>Tus activos</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr>'+rth("sym","Activo")+rth("gan","Ganado")+rth("op","Abierto")+rth("tot","Total")+"</tr>";
-    items.forEach(function(it){
+  // posición: valor en USD y, debajo, el % de la cartera con una barrita (la más grande, llena)
+  function pos(o){return o.val>0?'<td class="num"><b>'+usd(o.val,0)+'</b><div class="tiny muted">'+o.w.toFixed(1)+'% <span class="wbar"><i style="width:'+(o.w/wmax*100).toFixed(0)+'%"></i></span></div></td>':'<td class="num muted">—</td>';}
+  function cells(o){return pos(o)+'<td class="num '+cls(o.gan)+'">'+signUsd(o.gan)+'</td><td class="num '+cls(o.op)+'">'+(o.op==null?"—":pct(o.op,true))+'</td><td class="num '+cls(o.tot)+'">'+(o.tot==null?"—":pct(o.tot,true))+"</td>";}
+  if(held.length){
+    h+='<div class="card"><h2>Tus activos</h2><div class="scroll" style="margin-top:8px"><table class="tbl"><tr>'+rth("sym","Activo")+rth("val","Posición")+rth("gan","Ganado")+rth("op","Abierto")+rth("tot","Total")+"</tr>";
+    held.forEach(function(it){
       if(it.one){h+="<tr><td><b>"+symHtml(it.one.s)+"</b></td>"+cells(it.one)+"</tr>";return;}
-      var G=it.grp;G.members.sort(cmp);
-      h+='<tr class="grp"><td><b>'+esc(G.label)+'</b><div class="tiny muted">'+G.members.map(function(m){return esc(sym(m.s));}).join(" · ")+"</div></td>"+cells(G).replace(/<td class="num/g,'<td class="num grpn')+"</tr>";
+      var G=it.grp;G.members.sort(function(x,y){return (y.val-x.val)||cmp(x,y);});
+      h+='<tr class="grp"><td><b>'+esc(G.label)+'</b><div class="tiny muted">'+G.members.map(function(m){return esc(sym(m.s));}).join(" · ")+"</div></td>"+cells(G)+"</tr>";
       G.members.forEach(function(m){h+='<tr class="sub"><td>'+symHtml(m.s)+"</td>"+cells(m)+"</tr>";});
     });
-    h+='</table></div><p class="tiny muted" style="margin:10px 0 0">Ganado = realizado + abierto + dividendos. Abierto: lo que va ganando lo que tenés hoy. Total: todo lo ganado (incluye lo que ya cerraste) sobre todo lo que invertiste en ese activo. Los ETF del mismo índice se suman en un grupo.</p></div>';
+    h+="</table></div>";
+    if(gone.length){
+      gone.sort(function(x,y){return (y.one||y.grp).gan-(x.one||x.grp).gan;});
+      h+='<p class="small" style="margin:12px 0 0"><b>Ya cerradas:</b> '+gone.map(function(it){var o=it.one||it.grp;return (o.label?esc(o.label):symHtml(o.s))+' <span class="'+cls(o.gan)+'">'+signUsd(o.gan)+"</span>";}).join(" · ")+"</p>";
+    }
+    h+='<p class="tiny muted" style="margin:10px 0 0">Posición: lo que vale hoy y su % de tu cartera. Ganado = realizado + abierto + dividendos. Abierto: lo que va ganando lo que tenés hoy. Total: todo lo ganado (incluye lo que ya cerraste) sobre todo lo que invertiste en ese activo. Los ETF del mismo índice se suman en un grupo.</p></div>';
   }
   // 2) rendimiento mensual de la cartera (TWR) por año, y el TWR de cada año
   var sk=Object.keys(S.snaps).sort();
@@ -1436,7 +1449,7 @@ document.addEventListener("click",function(e){
   if(el.dataset.go){tab=el.dataset.go;render();return;}
   if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
   if(el.dataset.rsort){
-    var rk=el.dataset.rsort,rc=S.ui.resSort||{k:"gan",dir:-1};
+    var rk=el.dataset.rsort,rc=S.ui.resSort||{k:"val",dir:-1};
     S.ui.resSort=rc.k===rk?{k:rk,dir:-rc.dir}:{k:rk,dir:rk==="sym"?1:-1};save(true);render();return;
   }
   if(el.dataset.sort){
