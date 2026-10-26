@@ -702,7 +702,10 @@ function strat(broker){
   });
   // los dividendos son ingreso aparte del valor de las posiciones
   r.div=divSum(divEvents(),function(e){return !broker||e.a===broker;});
-  r.total=r.real+r.open+r.div;r.cost=r.costOpen+r.costClosed;r.pct=r.cost>0?r.total/r.cost*100:null;
+  r.total=r.real+r.open+r.div;r.cost=r.costOpen+r.costClosed;
+  // plata neta puesta = compras − ventas: lo que salió de tu bolsillo y sigue adentro. La plata que se recicla
+  // (vendés y volvés a comprar) no se cuenta dos veces, así el % muestra cuánto creció tu plata
+  r.net=r.costOpen-r.real;r.pct=r.net>0?r.total/r.net*100:null;
   return r;
 }
 // flujos de plata de tus operaciones: compras (salen), ventas y dividendos (entran)
@@ -775,7 +778,8 @@ function stratCard(P){
   function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
   var h='<div class="card"><div class="row"><h2>Rendimiento histórico</h2>'+(P.first?'<span class="muted small">desde '+fdate(P.first)+"</span>":"")+"</div>";
   h+='<div class="big num '+cls(P.total)+'" style="margin-top:8px">'+signUsd(P.total)+"</div>";
-  h+='<p class="small muted" style="margin:4px 0 0">'+(P.pct!=null?'<span class="'+cls(P.pct)+'">'+pct(P.pct,true)+"</span> sobre lo que invertiste en tus operaciones ("+usd(P.cost,0)+")":"Cargá operaciones con precio para ver tu resultado.")+"</p>";
+  h+='<p class="small muted" style="margin:4px 0 0">'+(P.pct!=null?'<span class="'+cls(P.pct)+'">'+pct(P.pct,true)+"</span> sobre tu plata neta puesta":P.cost>0?"Sacaste más plata de la que pusiste: el % no aplica.":"Cargá operaciones con precio para ver tu resultado.")+"</p>";
+  if(P.net>0)h+='<p class="tiny muted" style="margin:4px 0 0">Pusiste neto '+usd(P.net,0)+" (compras − ventas) · hoy vale "+usd(P.val,0)+(P.div?" + "+usd(P.div,0)+" de dividendos":"")+"</p>";
   h+='<div class="legend" style="margin-top:12px">'+r("Realizada (posiciones cerradas)",signUsd(P.real),cls(P.real))+r("Abierta (sin realizar)",signUsd(P.open),cls(P.open))+r("Dividendos (est.)",signUsd(P.div),cls(P.div))+"</div>";
   h+='<div class="legend" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">';
   h+=r("Rendimiento anual (TIR)",P.irr!=null?pct(P.irr,true)+" por año":"—",cls(P.irr));
@@ -810,24 +814,19 @@ function vRes(){
   return h;
 }
 function chartCard(){
-  var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series;
+  var keys=Object.keys(S.snaps).sort(),r=S.ui.range,ser=S.ui.series==="gan"?"gan":"val";
   if(r!=="all"){var n=Number(r);keys=keys.slice(-n);}
   // la ganancia suma los dividendos cobrados hasta cada día
-  var ev=ser==="gan"&&divIncluded()?divEvents():[],pts;
-  if(ser==="real"){
-    // realizado acumulado: un punto por día desde la primera operación; solo cambia cuando cerrás una posición
-    var st=strat(),cl=st.closes.sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;}),days=[],ci=0,cum=0,cc=0;
-    if(cl.length)for(var dd=st.first,end=today();dd<=end;dd=addDays(dd,1))days.push(dd);
-    pts=days.map(function(d){while(ci<cl.length&&cl[ci].d<=d){cum+=cl[ci].real;cc+=cl[ci].cost;ci++;}return {d:d,v:cum,f:cc};});
-    if(r!=="all")pts=pts.slice(-Number(r));
-  }else pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
+  var ev=ser==="gan"&&divIncluded()?divEvents():[];
+  // rendimiento de cada día: valor − plata neta puesta hasta ese día + dividendos cobrados (realizado y abierto juntos)
+  var pts=keys.map(function(k){var s=S.snaps[k];return {d:k,v:ser==="gan"?s.t-(s.f||0)+divSum(ev,function(e){return e.d<=k;}):s.t,f:s.f||0};});
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
-  [["val","Valor"],["gan","Ganancia (valor − aportes)"],["real","Realizado"]].forEach(function(o){h+='<button class="chip" type="button" data-series="'+o[0]+'" aria-pressed="'+(ser===o[0])+'">'+o[1]+"</button>";});
+  [["val","Valor"],["gan","Rendimiento"]].forEach(function(o){h+='<button class="chip" type="button" data-series="'+o[0]+'" aria-pressed="'+(ser===o[0])+'">'+o[1]+"</button>";});
   h+="</div>";
   if(pts.length<2){
-    h+='<p class="muted small" style="margin:14px 0 0">'+(ser==="real"?"Todavía no cerraste ninguna posición: acá vas a ver cómo crece tu cuenta solo con el profit de tus operaciones.":"El gráfico se arma con una foto por día: cada vez que abrís la app guarda el valor de hoy. Con 2 días ya aparece la línea.")+"</p>";
+    h+='<p class="muted small" style="margin:14px 0 0">El gráfico se arma con una foto por día: cada vez que abrís la app guarda el valor de hoy. Con 2 días ya aparece la línea.</p>';
   }else{
     var W=320,H=140,pl=6,pr=6,pt=10,pb=18,min=Infinity,max=-Infinity;
     pts.forEach(function(p){if(p.v<min)min=p.v;if(p.v>max)max=p.v;});
@@ -846,10 +845,9 @@ function chartCard(){
     h+='<text x="'+(pl+2)+'" y="'+(pt+2)+'">'+usd(max-padv,0)+'</text></svg>';
     var ch=last-first;
     // la ganancia arranca cerca de cero: su % se calcula sobre lo aportado, no sobre el primer punto
-    // el realizado se mide sobre lo invertido en las posiciones cerradas en ese período
-    var base=ser==="gan"?pts[pts.length-1].f:ser==="real"?pts[pts.length-1].f-pts[0].f:Math.abs(first);
+    // el rendimiento se mide sobre la plata neta puesta; el valor, contra el primer día
+    var base=ser==="gan"?pts[pts.length-1].f:Math.abs(first);
     h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+esc(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(base>0?pct(ch/base*100,true):"—")+")</span></div>";
-    if(ser==="real")h+='<p class="muted tiny" style="margin:8px 0 0">Solo sube o baja cuando cerrás una posición: es cómo creció tu cuenta con el profit de tus operaciones.</p>';
     if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
   }
   return h+"</div>";
