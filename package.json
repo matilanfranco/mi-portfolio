@@ -1,0 +1,8 @@
+{
+  "name": "mi-portfolio",
+  "private": true,
+  "description": "Mi Portfolio: la app es index.html; las funciones de Vercel están en api/",
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.3.0"
+  }
+}
