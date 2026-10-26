@@ -774,24 +774,27 @@ function perf(broker){
 // (valor de hoy − plata que entró hoy + dividendos de hoy) ÷ valor de ayer, y los días se encadenan.
 // No importa cuánta plata pusiste ni cuándo: mide cuánto rindió lo que tenías en cada momento.
 // La plata que entra o sale cada día sale de las operaciones (compras − ventas), no de los aportes estimados.
-function txFlowsByDay(){
+function txFlowsByDay(broker){
   var m={};
   S.tx.forEach(function(t){
+    if(broker&&t.a!==broker)return;
     var as=S.assets[t.s]||{kind:"us",ccy:"USD"};if(as.kind==="manual")return;
     var v=t.t==="buy"?(t.u!=null?t.u:t.p!=null?t.q*t.p:null):(t.p!=null?t.q*t.p:null),vu=v!=null?toUsd(as,v):null;
     if(vu!=null)m[t.d]=(m[t.d]||0)+(t.t==="buy"?vu:-vu);
   });
   return m;
 }
-// devuelve un punto por foto diaria con el rendimiento acumulado en % (el primero es 0)
-function twrSeries(keys){
-  var ev=divEvents(),fl=txFlowsByDay(),fd=Object.keys(fl),idx=1,out=[];
+// devuelve un punto por foto diaria con el rendimiento acumulado en % (el primero es 0);
+// con broker, usa el valor de ese broker en cada foto y solo sus operaciones y dividendos
+function twrSeries(keys,broker){
+  var ev=divEvents().filter(function(e){return !broker||e.a===broker;}),fl=txFlowsByDay(broker),fd=Object.keys(fl),idx=1,out=[];
+  function val(k){var s=S.snaps[k];return broker?((s.b||{})[broker]||0):s.t;}
   keys.forEach(function(k,i){
     if(i){
-      var p=keys[i-1],a=S.snaps[p],b=S.snaps[k],flow=0;
+      var p=keys[i-1],a=val(p),b=val(k),flow=0;
       fd.forEach(function(d){if(d>p&&d<=k)flow+=fl[d];});
       var div=divSum(ev,function(e){return e.d>p&&e.d<=k;});
-      if(a.t>0){var r=(b.t-flow+div)/a.t;if(isFinite(r)&&r>0)idx*=r;}
+      if(a>0){var r=(b-flow+div)/a;if(isFinite(r)&&r>0)idx*=r;}
     }
     out.push({d:k,v:(idx-1)*100});
   });
@@ -1039,10 +1042,10 @@ function vBro(){
     var mine=ps.filter(function(p){return p.a===a;}).sort(function(x,y){return (y.val||0)-(x.val||0);});
     if(!mine.length)return;
     var v=t.byAcct[a]||0;
-    var Q=perf(a);
-    h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+'</b> <span class="muted small">'+(t.total?(v/t.total*100).toFixed(1):0)+"%</span></span></div>";
-    // resultado en este broker (realizado + abierto + dividendos) y contra el S&P 500 con la misma plata
-    h+='<div class="row tiny" style="margin-top:4px"><span class="muted">Resultado'+(Q.bench?" · vs S&P 500":"")+'</span><span class="num"><span class="'+cls(Q.total)+'">'+signUsd(Q.total)+(Q.pct!=null?" ("+pct(Q.pct,true)+")":"")+"</span>"+(Q.bench?' · <span class="'+cls(Q.total-Q.bench.gain)+'">'+signUsd(Q.total-Q.bench.gain)+"</span>":"")+"</span></div><div style='margin-top:6px'>";
+    var Q=strat(a),opct=Q.costOpen>0?Q.open/Q.costOpen*100:null;
+    h+='<div class="card"><div class="row"><h2>'+esc(a)+'</h2><span class="num"><b>'+usd(v)+"</b></span></div>";
+    // peso del broker en tu cartera y lo que va ganando hoy lo que tenés ahí
+    h+='<div class="row tiny" style="margin-top:4px"><span class="muted">'+(t.total?(v/t.total*100).toFixed(1)+"% de tu cartera":"")+'</span><span class="num '+cls(Q.open)+'">Abierto '+signUsd(Q.open)+(opct!=null?" ("+pct(opct,true)+")":"")+"</span></div><div style='margin-top:6px'>";
     mine.forEach(function(p){
       h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Ver operaciones de '+esc(sym(p.s))+' en '+esc(a)+'"><span class="sym">'+esc(sym(p.s))+'</span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
         +'<span class="tiny muted num">'+(p.asset.kind==="copy"?"valor al "+esc(fdate(copyLast(p.s)||"")):qtyFmt(p.q)+" u. × "+pxHtml(p))+" · "+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
@@ -1197,18 +1200,26 @@ function vSta(){
   if(estBuys().length)al.push(estBuys().length+" compra(s) con precio estimado: el resultado no es exacto hasta que las corrijas.");
   if(P.missing)al.push(P.missing+" operación(es) sin precio no entran en los cálculos.");
   h+='<div class="card"><h2>Para revisar</h2>'+(al.length?'<div style="margin-top:6px">'+al.map(function(x){return '<p class="small" style="margin:8px 0 0">• '+x+"</p>";}).join("")+"</div>":'<p class="small up" style="margin:6px 0 0">Nada para revisar por ahora.</p>')+"</div>";
-  // 7) por broker: valor, resultado y contra el S&P 500
+  // 7) por broker: valor, peso, TWR del broker contra el S&P 500 en el mismo período (comparación justa: ninguno depende
+  // de cuánta plata pusiste ni cuándo) y resultado en $
   var brs=S.accounts.filter(function(a){return S.tx.some(function(x){return x.a===a;});});
   if(brs.length){
+    var allK=Object.keys(S.snaps).sort(),bs=benchSeries(P.first);
     h+='<div class="card"><h2>Por broker</h2><div style="margin-top:4px">';
     brs.forEach(function(a){
-      var Q=perf(a),v=t.byAcct[a]||0;
-      h+='<div class="lot"><div class="row small"><b>'+esc(a)+'</b><span class="num">'+usd(v,0)+(t.total?' <span class="muted">'+(v/t.total*100).toFixed(1)+"%</span>":"")+"</span></div>";
-      h+='<div class="row tiny" style="margin-top:4px"><span class="muted">Resultado</span><span class="num '+cls(Q.total)+'">'+signUsd(Q.total)+(Q.pct!=null?" ("+pct(Q.pct,true)+")":"")+(Q.irr!=null?" · "+pct(Q.irr,true)+"/año":"")+"</span></div>";
-      if(Q.bench){var df=Q.total-Q.bench.gain;h+='<div class="row tiny"><span class="muted">vs S&P 500 con la misma plata</span><span class="num '+cls(df)+'">'+signUsd(df)+"</span></div>";}
+      var Q=strat(a),v=t.byAcct[a]||0,ks=allK.filter(function(k){return ((S.snaps[k].b||{})[a]||0)>0;});
+      if(ks.length)ks=allK.filter(function(k){return k>=ks[0];});
+      var tw=ks.length>1?twrSeries(ks,a).pop().v:null;
+      var p0=bs&&ks.length?pxOn(bs.px,ks[0]):null,p1=bs&&ks.length?pxOn(bs.px,ks[ks.length-1]):null,spx=p0>0&&p1>0?(p1/p0-1)*100:null;
+      h+='<div class="lot"><div class="row small"><b>'+esc(a)+'</b><span class="num"><b>'+usd(v,0)+"</b></span></div>";
+      h+='<div class="row tiny"><span class="muted">'+(t.total?(v/t.total*100).toFixed(1)+"% de tu cartera":"")+'</span><span class="num '+cls(Q.total)+'">Resultado '+signUsd(Q.total)+"</span></div>";
+      if(tw!=null){
+        h+='<div class="row tiny" style="margin-top:6px"><span class="muted">TWR desde '+fdate(ks[0])+'</span><span class="num '+cls(tw)+'"><b>'+pct(tw,true)+"</b></span></div>";
+        if(spx!=null){var dpt=tw-spx;h+='<div class="row tiny"><span class="muted">S&P 500 en el mismo período</span><span class="num '+cls(spx)+'">'+pct(spx,true)+'</span></div><div class="row tiny"><span><b>'+(dpt>=0?"Le ganás al S&P 500":"El S&P 500 te gana")+'</b></span><span class="num '+cls(dpt)+'"><b>'+(dpt>0?"+":"")+dpt.toFixed(2)+" pts</b></span></div>";}
+      }
       h+="</div>";
     });
-    h+="</div></div>";
+    h+='</div><p class="tiny muted" style="margin:10px 0 0">TWR: cuánto rindió lo que tenías en cada broker, sin contar la plata que pusiste o sacaste. Se compara con lo que rindió el S&P 500 (VOO, con dividendos) entre las mismas fechas.'+(bs?"":" Para la comparación hace falta tu clave de Twelve Data.")+"</p></div>";
   }
   // 8) días registrados
   var keys=Object.keys(S.snaps).sort(),best=null,worst=null,peak=0,dd=0;
