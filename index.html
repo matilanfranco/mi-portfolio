@@ -102,13 +102,7 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--sans)}
 .tbl tr.sub td:first-child{padding-left:14px;color:var(--muted)}
 .wbar{display:inline-block;width:40px;height:4px;border-radius:2px;background:var(--surface2);vertical-align:middle;margin-left:3px;overflow:hidden}
 .wbar>i{display:block;height:100%;background:var(--accent)}
-.aiout{font-size:14px;line-height:1.5}
-.aiout p{margin:0 0 10px}.aiout .mdh{font-weight:600;font-size:15px;margin:16px 0 6px}
-.aiout ul,.aiout ol{margin:0 0 10px;padding-left:20px}.aiout li{margin:2px 0}
-.aiout hr{border:0;border-top:1px solid var(--line);margin:14px 0}
-.aiout a,.card a{color:var(--accent)}
-.aiout code{font-size:12px;background:var(--surface2);padding:1px 4px;border-radius:4px}
-.tbl.md td,.tbl.md th{text-align:left;padding-right:8px}
+.card a{color:var(--accent)}
 .sortbtn{background:none;border:0;padding:4px 0;font:inherit;color:inherit;cursor:pointer;min-height:32px}
 .sortbtn.on{color:var(--fg);font-weight:600}
 .sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -161,7 +155,7 @@ var memOnly=false, tab="res", msg="", prefill=null, detail=null, closing=null, e
 var cloud={ready:false,user:null,sync:"",bad:false,msg:""};
 var opened=false, gateMode="load", gateText="Cargando sesión…";
 
-function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false,divTax:0.3},ui:{range:"30",series:"val"},hist:null,ai:[],seq:1};}
+function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false,divTax:0.3},ui:{range:"30",series:"val"},hist:null,seq:1};}
 /* Un CEDEAR se guarda con ".BA" (AMZN.BA) para no mezclarse con la acción de EE.UU. del mismo ticker (AMZN):
    en pantalla se muestra sin el sufijo, con la etiqueta CEDEAR. */
 function sym(s){return String(s).replace(/\.BA$/,"");}
@@ -207,6 +201,8 @@ function migrateAmounts(o){
 function cleanOrphans(o){
   var used={},n=0;o.tx.forEach(function(t){used[t.s]=1;});
   Object.keys(o.assets||{}).forEach(function(k){if(!used[k]&&o.assets[k].kind!=="copy"){delete o.assets[k];n++;}});
+  if(o.ai){delete o.ai;n++;} // análisis guardados de cuando se hacían con la API: ya no se usan
+  if(o.set&&o.set.aiTier){delete o.set.aiTier;n++;}
   return n;
 }
 function load(){
@@ -1293,20 +1289,16 @@ function gateRender(){
   if(gateMode!=="login")l.innerHTML='<p class="small '+(gateMode==="error"?"down":"muted")+'" style="margin:0">'+esc(gateText)+"</p>"+(gateMode==="error"?'<button class="btn" id="g-retry" type="button" style="margin-top:12px">Reintentar</button>':"");
   var m=document.getElementById("g-msg");if(m){m.textContent=cloud.msg;m.className="msg "+(cloud.bad?"down":"up");}
 }
-/* ---------- análisis con IA (Claude) ----------
-   La app arma el prompt con los datos actuales (fecha, portfolio, reparto, capital y brokers) y lo manda a la función
-   de Vercel api/analisis.js, que llama a Claude con búsqueda web y devuelve el texto a medida que se escribe. */
-var AI_PROMPT="Sos mi analista de inversiones de largo plazo. Soy argentino y tengo cuentas en varios brokers. Mi horizonte es de años y mi objetivo es crecimiento de capital con una base conservadora y una parte agresiva acotada. No muevo plata entre brokers: cada broker se alimenta de ingresos nuevos.\n\nFECHA DE HOY: {fecha}\n\nMI PORTFOLIO (USD):\n{portfolio}\nReparto: {reparto}\n\nCAPITAL A INGRESAR: {monto} USD en {broker}.\n\nUNIVERSO PERMITIDO (no recomiendes nada fuera de esto)\n- ETF de gran liquidez y tamaño, de índices amplios, de otros países o regiones, o de sectores grandes y estables (por ejemplo, salud o dividendos). Nada de ETF temáticos exóticos, apalancados, inversos ni de nicho.\n- Acciones de empresas grandes y consolidadas, con liquidez alta: las Magníficas 7 y otras de calidad comparable. De vez en cuando, una empresa líder de otro país que cotice en EE.UU. (ADR) y esté disponible en brokers comunes.\n- Cripto: solo BTC y ETH.\n- Todo lo que recomiendes tiene que estar disponible en eToro y Hapi. Si tenés dudas sobre la disponibilidad, aclaralo.\n\nLO QUE NO QUIERO (excluí sin discusión)\n- Empresas de apuesta o recuperación (\"turnaround\"), con pérdidas sostenidas, o con precio destruido que \"pueda rebotar\".\n- Acciones de pequeña o mediana capitalización, microcaps, SPACs, meme stocks.\n- Empresas cuyo valor depende de cripto (por ejemplo, tenedoras de bitcoin) y acciones de minería cripto.\n- Cualquier cosa que no sea de empresas con ganancias reales y negocio probado.\n\nQUÉ BUSCO EN UNA ACCIÓN INDIVIDUAL\nEmpresa de calidad (ganancias y flujo de caja positivos y crecientes, balance sano, ventaja competitiva clara, capitalización grande), con tendencia alcista de largo plazo, que atraviesa una baja esperable o acotada: una corrección de mercado, una pausa tras una suba fuerte, un resultado trimestral que decepcionó sin cambiar la tesis. Ejemplo del patrón que busco: grandes empresas de calidad en correcciones pasadas, como Meta o Microsoft. Descartá las que caen por una crisis, un problema estructural o un deterioro real del negocio.\n\nMIS REGLAS\n- Base por defecto: VOO.\n- Modo oportunidad: una acción individual puede pasar delante de VOO si cumple lo anterior y además cotiza al menos 10-15% por debajo de su máximo de 52 semanas o por debajo de su valuación histórica propia, y sigue por encima de su media móvil de 200 días o tiene una razón clara para no estarlo. Máximo 30% del capital del mes en una sola acción.\n- Modo diversificación: si VOO está a menos de 3% de su máximo y la valuación del S&P 500 está por encima de su promedio histórico, destiná la mayor parte del mes a diversificar: otro país (por ejemplo India, Suiza, Europa, mercados emergentes) u otro sector (salud, dividendos, valor) con ETF grandes y líquidos.\n- Quiero reducir mi concentración en EE.UU. y en tecnología cuando haya oportunidad, sin forzarlo.\n- Cripto: mi objetivo de largo plazo es llegar a un 10% del total, pero solo cuando el precio esté en máximos. Hoy puedo estar por encima de ese 10% y es a propósito: vengo holdeando y no quiero vender en mínimos ni en un mal momento. El 10% es una idea de destino, no un disparador.\n  - NUNCA me recomiendes vender cripto solo porque supere el 10%. Vender tiene sentido solo cuando el precio esté en un buen nivel y haya una razón de mercado.\n  - Mientras mi exposición esté por encima del 10%, el capital nuevo NO va a cripto. Así el porcentaje baja por dilución sin vender nada.\n  - Decime vos, según tu análisis, en qué niveles de precio de BTC y de ETH tendría sentido vender parciales, y cuánto en cada escalón. El primer escalón me deja en una exposición intermedia y los siguientes me llevan al 10% cuando el precio esté en o cerca de máximos. No tenés mis niveles: proponelos con tu propia investigación y justificalos.\n\nANTES DE RESPONDER, INVESTIGÁ (usá la búsqueda web, no tu memoria):\n1. Estado del mercado hoy: S&P 500 y Nasdaq vs. sus máximos, valuación (P/E o CAPE), tasas, calendario de la Fed y datos clave de las próximas dos semanas, y resultados de empresas relevantes.\n2. VOO: precio, distancia a su máximo de 52 semanas, tendencia reciente.\n3. BTC y ETH: precio, tendencia, soportes y resistencias, flujos a ETF, ciclo de mercado y noticias relevantes.\n4. Oportunidades: acciones grandes de calidad que cumplan mi filtro y estén en buen precio, y ETF de otros países y sectores con mejor relación precio-proyección.\n5. Mis posiciones actuales: noticias o riesgos de las que más pesan.\nCitá la fuente y la fecha de cada dato importante. Si no encontrás un dato, decilo; no lo inventes ni lo estimes de memoria.\n\nRESPONDEME CON ESTE FORMATO\n1. VEREDICTO: tres líneas. Modo (base, oportunidad o diversificación) y por qué.\n2. DÓNDE COLOCAR: tabla con activo, monto en USD y porcentaje del capital. La suma tiene que dar exactamente {monto}. Indicá si conviene comprar todo hoy o repartirlo en tramos, y por qué.\n3. MERCADO HOY: cinco o seis datos clave con fuente.\n4. BTC Y ETH:\n   - Precio actual y qué están haciendo (tendencia, soportes y resistencias, flujos, ciclo), con fuente.\n   - Mi exposición actual a cripto en % del total y la distancia al objetivo de 10%.\n   - Veredicto: \"mantener\", \"no vender ahora\" o \"buen momento para un escalón\". Explicalo en una línea.\n   - Niveles de venta parcial que proponés para BTC y para ETH: precio, cuánto vender en cada escalón y qué exposición me quedaría. Si el nivel está lejos, decilo.\n   - Cómo manejarías el Bitcoin los próximos meses, y qué cambiaría tu opinión.\n5. OPORTUNIDADES Y DIVERSIFICACIÓN: las dos o tres mejores ideas, con precio actual, por qué cumplen mi filtro de calidad, riesgo y por qué sí o no ahora. Si no hay ninguna clara, decilo y mandá todo a VOO.\n6. RECORTES: solo para activos que NO sean cripto y que pesen más de 15% del total en una sola posición. Para cripto, solo se trata en la sección 4.\n7. QUÉ VIGILAR: riesgos de esta decisión y qué la cambiaría.\n8. CONFIANZA: alta, media o baja, y qué datos no pudiste confirmar.\n\nTONO: directo, sin relleno ni frases de vendedor. Distinguí hechos de opinión. Esto es análisis para que yo decida, no una garantía de resultados.";
-// niveles del análisis (el modelo y los límites reales los aplica la función de Vercel)
-var AI_TIERS={eco:{name:"Económico",model:"Haiku 5.5",desc:"esfuerzo medio · 6 búsquedas",cost:"≈ US$0,10–0,20"},
-  bal:{name:"Equilibrado",model:"Sonnet 5.5",desc:"esfuerzo medio · 6 búsquedas",cost:"≈ US$0,50–0,80"},
-  max:{name:"Máximo",model:"Opus 5.5",desc:"esfuerzo alto · 10 búsquedas",cost:"≈ US$1,70–2,40"}};
-function aiTier(){return AI_TIERS[S.set.aiTier]?S.set.aiTier:"bal";}
-var AI_KEYS=["{fecha}","{portfolio}","{reparto}","{monto}","{broker}"];
-var aiRun=null,aiView=null,aiPaintT=null,aiAbort=null,aiMsg=null; // aiMsg sobrevive a los redibujados (por ejemplo, al actualizar precios)
+/* ---------- preparar el análisis para el chat de Claude ----------
+   La app arma un texto con tu prompt (editable en Ajustes) y toda la información relevante de la cartera de hoy,
+   para copiarlo y pegarlo en el chat de Claude. No llama a ninguna API ni tiene costo. */
+var AI_PROMPT="Sos mi analista de inversiones de largo plazo. Soy argentino y tengo cuentas en varios brokers. Mi horizonte es de años y mi objetivo es crecimiento de capital con una base conservadora y una parte agresiva acotada. No muevo plata entre brokers: cada broker se alimenta de ingresos nuevos.\n\nFECHA DE HOY: {fecha}\n\nMI PORTFOLIO (USD):\n{portfolio}\nReparto: {reparto}\n\n{detalle}\n\nCAPITAL A INGRESAR: {monto} USD en {broker}.\n\nUNIVERSO PERMITIDO (no recomiendes nada fuera de esto)\n- ETF de gran liquidez y tamaño, de índices amplios, de otros países o regiones, o de sectores grandes y estables (por ejemplo, salud o dividendos). Nada de ETF temáticos exóticos, apalancados, inversos ni de nicho.\n- Acciones de empresas grandes y consolidadas, con liquidez alta: las Magníficas 7 y otras de calidad comparable. De vez en cuando, una empresa líder de otro país que cotice en EE.UU. (ADR) y esté disponible en brokers comunes.\n- Cripto: solo BTC y ETH.\n- Todo lo que recomiendes tiene que estar disponible en eToro y Hapi. Si tenés dudas sobre la disponibilidad, aclaralo.\n\nLO QUE NO QUIERO (excluí sin discusión)\n- Empresas de apuesta o recuperación (\"turnaround\"), con pérdidas sostenidas, o con precio destruido que \"pueda rebotar\".\n- Acciones de pequeña o mediana capitalización, microcaps, SPACs, meme stocks.\n- Empresas cuyo valor depende de cripto (por ejemplo, tenedoras de bitcoin) y acciones de minería cripto.\n- Cualquier cosa que no sea de empresas con ganancias reales y negocio probado.\n\nQUÉ BUSCO EN UNA ACCIÓN INDIVIDUAL\nEmpresa de calidad (ganancias y flujo de caja positivos y crecientes, balance sano, ventaja competitiva clara, capitalización grande), con tendencia alcista de largo plazo, que atraviesa una baja esperable o acotada: una corrección de mercado, una pausa tras una suba fuerte, un resultado trimestral que decepcionó sin cambiar la tesis. Ejemplo del patrón que busco: grandes empresas de calidad en correcciones pasadas, como Meta o Microsoft. Descartá las que caen por una crisis, un problema estructural o un deterioro real del negocio.\n\nMIS REGLAS\n- Base por defecto: VOO.\n- Modo oportunidad: una acción individual puede pasar delante de VOO si cumple lo anterior y además cotiza al menos 10-15% por debajo de su máximo de 52 semanas o por debajo de su valuación histórica propia, y sigue por encima de su media móvil de 200 días o tiene una razón clara para no estarlo. Máximo 30% del capital del mes en una sola acción.\n- Modo diversificación: si VOO está a menos de 3% de su máximo y la valuación del S&P 500 está por encima de su promedio histórico, destiná la mayor parte del mes a diversificar: otro país (por ejemplo India, Suiza, Europa, mercados emergentes) u otro sector (salud, dividendos, valor) con ETF grandes y líquidos.\n- Quiero reducir mi concentración en EE.UU. y en tecnología cuando haya oportunidad, sin forzarlo.\n- Cripto: mi objetivo de largo plazo es llegar a un 10% del total, pero solo cuando el precio esté en máximos. Hoy puedo estar por encima de ese 10% y es a propósito: vengo holdeando y no quiero vender en mínimos ni en un mal momento. El 10% es una idea de destino, no un disparador.\n  - NUNCA me recomiendes vender cripto solo porque supere el 10%. Vender tiene sentido solo cuando el precio esté en un buen nivel y haya una razón de mercado.\n  - Mientras mi exposición esté por encima del 10%, el capital nuevo NO va a cripto. Así el porcentaje baja por dilución sin vender nada.\n  - Decime vos, según tu análisis, en qué niveles de precio de BTC y de ETH tendría sentido vender parciales, y cuánto en cada escalón. El primer escalón me deja en una exposición intermedia y los siguientes me llevan al 10% cuando el precio esté en o cerca de máximos. No tenés mis niveles: proponelos con tu propia investigación y justificalos.\n\nANTES DE RESPONDER, INVESTIGÁ (usá la búsqueda web, no tu memoria):\n1. Estado del mercado hoy: S&P 500 y Nasdaq vs. sus máximos, valuación (P/E o CAPE), tasas, calendario de la Fed y datos clave de las próximas dos semanas, y resultados de empresas relevantes.\n2. VOO: precio, distancia a su máximo de 52 semanas, tendencia reciente.\n3. BTC y ETH: precio, tendencia, soportes y resistencias, flujos a ETF, ciclo de mercado y noticias relevantes.\n4. Oportunidades: acciones grandes de calidad que cumplan mi filtro y estén en buen precio, y ETF de otros países y sectores con mejor relación precio-proyección.\n5. Mis posiciones actuales: noticias o riesgos de las que más pesan.\nCitá la fuente y la fecha de cada dato importante. Si no encontrás un dato, decilo; no lo inventes ni lo estimes de memoria.\n\nRESPONDEME CON ESTE FORMATO\n1. VEREDICTO: tres líneas. Modo (base, oportunidad o diversificación) y por qué.\n2. DÓNDE COLOCAR: tabla con activo, monto en USD y porcentaje del capital. La suma tiene que dar exactamente {monto}. Indicá si conviene comprar todo hoy o repartirlo en tramos, y por qué.\n3. MERCADO HOY: cinco o seis datos clave con fuente.\n4. BTC Y ETH:\n   - Precio actual y qué están haciendo (tendencia, soportes y resistencias, flujos, ciclo), con fuente.\n   - Mi exposición actual a cripto en % del total y la distancia al objetivo de 10%.\n   - Veredicto: \"mantener\", \"no vender ahora\" o \"buen momento para un escalón\". Explicalo en una línea.\n   - Niveles de venta parcial que proponés para BTC y para ETH: precio, cuánto vender en cada escalón y qué exposición me quedaría. Si el nivel está lejos, decilo.\n   - Cómo manejarías el Bitcoin los próximos meses, y qué cambiaría tu opinión.\n5. OPORTUNIDADES Y DIVERSIFICACIÓN: las dos o tres mejores ideas, con precio actual, por qué cumplen mi filtro de calidad, riesgo y por qué sí o no ahora. Si no hay ninguna clara, decilo y mandá todo a VOO.\n6. RECORTES: solo para activos que NO sean cripto y que pesen más de 15% del total en una sola posición. Para cripto, solo se trata en la sección 4.\n7. QUÉ VIGILAR: riesgos de esta decisión y qué la cambiaría.\n8. CONFIANZA: alta, media o baja, y qué datos no pudiste confirmar.\n\nTONO: directo, sin relleno ni frases de vendedor. Distinguí hechos de opinión. Esto es análisis para que yo decida, no una garantía de resultados.";
+var AI_KEYS=["{fecha}","{portfolio}","{reparto}","{detalle}","{monto}","{broker}"];
+var aiText=null,aiMsg=null; // aiMsg sobrevive a los redibujados (por ejemplo, al actualizar precios)
 function aiSay(t,bad){aiMsg=t?{t:t,bad:!!bad}:null;say("ai-msg",t||"",bad);}
 function aiPrompt(){return S.set.aiPrompt||AI_PROMPT;}
 function aiSel(){var s=S.ui.aiSel;return Array.isArray(s)?s.filter(function(a){return S.accounts.indexOf(a)>-1;}):null;} // null = todos
+// cartera por broker, posición por posición: lo que se necesita para decidir dónde poner plata nueva
 function aiPortfolio(){
   var ps=positions(),t=totals(ps),out=[];
   S.accounts.forEach(function(a){
@@ -1315,8 +1307,10 @@ function aiPortfolio(){
     var v=t.byAcct[a]||0;
     out.push(a+" — "+usd(v,0)+" ("+(v/t.total*100).toFixed(1)+"% del total):");
     mine.forEach(function(p){
-      var k=p.asset.kind;
-      out.push("- "+sym(p.s)+(k==="cedear"?" (CEDEAR)":k==="copy"?" (copy trader)":"")+": "+(k==="copy"?"":qtyFmt(p.q)+" u. · ")+usd(p.val,0)+" · "+(p.val/t.total*100).toFixed(1)+"% del total · ganancia "+(p.pnlPct!=null?pct(p.pnlPct,true):"sin dato"));
+      var k=p.asset.kind,cur=p.asset.ccy==="ARS"?ars:function(x){return usd(x);},avg=p.known&&p.c>0?p.c/p.q:null;
+      if(k==="copy"){out.push("- "+sym(p.s)+" (copy trader): "+usd(p.val,0)+" · "+(p.val/t.total*100).toFixed(1)+"% del total · ganancia "+(p.pnlPct!=null?pct(p.pnlPct,true):"sin dato")+" · desde "+fdate(p.first));return;}
+      out.push("- "+sym(p.s)+(k==="cedear"?" (CEDEAR)":"")+": "+usd(p.val,0)+" · "+(p.val/t.total*100).toFixed(1)+"% del total · "+qtyFmt(p.q)+" u. · precio "+(p.asset.price!=null?cur(p.asset.price):"sin dato")
+        +(avg!=null?" · promedio de compra "+cur(avg):"")+" · ganancia "+(p.pnl!=null?signUsd(p.pnl)+" ("+pct(p.pnlPct,true)+")":"sin dato")+" · desde "+fdate(p.first));
     });
   });
   out.push("Total: "+usd(t.total,0));
@@ -1326,6 +1320,40 @@ function aiReparto(){
   var t=totals(positions()),cats=Object.keys(t.byCat).sort(function(a,b){return t.byCat[b]-t.byCat[a];});
   return cats.map(function(c){return CATS[c]+" "+(t.byCat[c]/t.total*100).toFixed(1)+"%";}).join(", ")+". Exposición a cripto: "+((t.byCat.crypto||0)/t.total*100).toFixed(1)+"% del total.";
 }
+// rendimiento ponderado en el tiempo (TWR) de cada año, con las fotos diarias
+function twrByYear(){
+  var sk=Object.keys(S.snaps).sort();if(sk.length<2)return [];
+  var I={};twrSeries(sk).forEach(function(x){I[x.d]=1+x.v/100;});
+  function at(d){var v=null;for(var i=0;i<sk.length&&sk[i]<=d;i++)v=I[sk[i]];return v;}
+  var ys=[];sk.forEach(function(d){var y=d.slice(0,4);if(ys.indexOf(y)<0)ys.push(y);});
+  return ys.map(function(y){var a=at((Number(y)-1)+"-12-31")||1,b=at(y+"-12-31");return {y:y,r:b==null?null:(b/a-1)*100};});
+}
+// lo demás que ayuda a decidir: rendimiento, concentración, operaciones cerradas y avisos sobre la calidad de los datos
+function aiDetalle(){
+  var ps=positions(),t=totals(ps),P=strat(),out=[];
+  out.push("MI RENDIMIENTO"+(P.first?" (desde "+fdate(P.first)+")":"")+":");
+  out.push("- Resultado total "+signUsd(P.total)+(P.pct!=null?" ("+pct(P.pct,true)+" sobre "+usd(P.net,0)+" de plata neta puesta)":"")+" = realizado "+signUsd(P.real)+" + abierto "+signUsd(P.open)+" + dividendos estimados "+signUsd(P.div)+".");
+  var ty=twrByYear().filter(function(x){return x.r!=null;});
+  if(ty.length)out.push("- Rendimiento de la cartera por año (TWR, sin contar aportes): "+ty.map(function(x){return x.y+" "+pct(x.r,true)+(x.y===today().slice(0,4)?" (en curso)":"");}).join(", ")+".");
+  out.push("");
+  out.push("CONCENTRACIÓN:");
+  var syms=Object.keys(t.bySym).map(function(k){return t.bySym[k];}).filter(function(b){return b.kind!=="cash";}).sort(function(a,b){return b.val-a.val;});
+  out.push("- Posiciones más grandes (sumando brokers): "+syms.slice(0,6).map(function(b){return sym(b.s)+" "+(b.val/t.total*100).toFixed(1)+"%";}).join(", ")+".");
+  var g={};syms.forEach(function(b){var k=etfGroup(b.s);if(k)g[k]=(g[k]||0)+b.val;});
+  if(Object.keys(g).length)out.push("- ETF por índice: "+Object.keys(g).map(function(k){return k+" "+(g[k]/t.total*100).toFixed(1)+"%";}).join(", ")+".");
+  var big=syms.filter(function(b){return b.val/t.total>0.15;});
+  if(big.length)out.push("- Más de 15% del total en una sola posición: "+big.map(function(b){return sym(b.s)+" "+(b.val/t.total*100).toFixed(1)+"%";}).join(", ")+".");
+  var tr=P.trades.slice().sort(function(a,b){return a.d<b.d?1:-1;});
+  if(tr.length){
+    var w=tr.filter(function(x){return x.real>0;}).length;
+    out.push("");
+    out.push("POSICIONES CERRADAS ("+tr.length+" en total, "+Math.round(w/tr.length*100)+"% con ganancia, realizado "+signUsd(P.real)+"). Las últimas:");
+    tr.slice(0,10).forEach(function(x){out.push("- "+sym(x.s)+" ("+x.a+"), cerrada el "+fdate(x.d)+" tras "+x.days+" días: "+signUsd(x.real)+(x.pct!=null?" ("+pct(x.pct,true)+")":""));});
+  }
+  var ne=estBuys().length,nodd=0;ps.forEach(function(p){lotsOf(p.a,p.s).open.forEach(function(x){if(pxOdd(p.asset,x.p))nodd++;});});
+  if(ne||nodd||P.missing){out.push("");out.push("AVISOS SOBRE LOS DATOS: "+[ne?ne+" compra(s) con precio estimado":"",nodd?nodd+" compra(s) con precio dudoso":"",P.missing?P.missing+" operación(es) sin precio":""].filter(Boolean).join("; ")+". Tenelo en cuenta al leer las ganancias.");}
+  return out.join("\n");
+}
 function aiBrokerText(){
   var s=aiSel();
   if(!s)return "cualquiera de mis brokers ("+S.accounts.join(", ")+"); repartilo donde convenga";
@@ -1333,135 +1361,30 @@ function aiBrokerText(){
 }
 // reemplaza los marcadores; si el prompt no tiene alguno de los datos, se agregan al final para que Claude igual los tenga
 function aiFill(monto){
-  var d=today(),vals={"{fecha}":fdate(d),"{portfolio}":aiPortfolio(),"{reparto}":aiReparto(),"{monto}":String(monto),"{broker}":aiBrokerText()};
-  var p=aiPrompt(),extra=[];
-  AI_KEYS.forEach(function(k){if(p.indexOf(k)<0)extra.push(k);});
+  var vals={"{fecha}":fdate(today()),"{portfolio}":aiPortfolio(),"{reparto}":aiReparto(),"{detalle}":aiDetalle(),"{monto}":String(monto),"{broker}":aiBrokerText()};
+  var names={"{fecha}":"Fecha","{portfolio}":"Mi portfolio","{reparto}":"Reparto","{detalle}":"Más datos de mi cartera","{monto}":"Capital a ingresar (USD)","{broker}":"Broker"};
+  var p=aiPrompt(),extra=AI_KEYS.filter(function(k){return p.indexOf(k)<0;});
   AI_KEYS.forEach(function(k){p=p.split(k).join(vals[k]);});
-  if(extra.length)p+="\n\nDATOS DE MI APP:\n"+extra.map(function(k){return {"{fecha}":"Fecha","{portfolio}":"Portfolio","{reparto}":"Reparto","{monto}":"Capital a ingresar (USD)","{broker}":"Broker"}[k]+": "+vals[k];}).join("\n");
+  if(extra.length)p+="\n\nDATOS DE MI APP:\n"+extra.map(function(k){return names[k]+":\n"+vals[k];}).join("\n\n");
   return p;
-}
-// markdown básico de la respuesta: títulos, negrita, listas, tablas, links y separadores
-function md(src){
-  var L=String(src||"").replace(/\r/g,"").split("\n"),out=[],i=0;
-  function inl(s){
-    s=esc(s).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
-    return s.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>").replace(/`([^`]+)`/g,"<code>$1</code>");
-  }
-  var isT=function(l){return /^\s*\|.*\|\s*$/.test(l);},isU=function(l){return /^\s*[-*•]\s+/.test(l);},isO=function(l){return /^\s*\d+[.)]\s+/.test(l);};
-  while(i<L.length){
-    var l=L[i],m;
-    if(!l.trim()){i++;continue;}
-    if(isT(l)){
-      var rows=[];while(i<L.length&&isT(L[i]))rows.push(L[i++]);
-      rows=rows.filter(function(r){return !/^\s*\|[\s:|-]+\|\s*$/.test(r);});
-      out.push('<div class="scroll"><table class="tbl md">'+rows.map(function(r,ri){return "<tr>"+r.trim().replace(/^\||\|$/g,"").split("|").map(function(c){return (ri?"<td>":"<th>")+inl(c.trim())+(ri?"</td>":"</th>");}).join("")+"</tr>";}).join("")+"</table></div>");
-      continue;
-    }
-    if((m=l.match(/^(#{1,4})\s+(.*)$/))){out.push('<p class="mdh">'+inl(m[2])+"</p>");i++;continue;}
-    if(/^\s*(-{3,}|\*{3,})\s*$/.test(l)){out.push("<hr>");i++;continue;}
-    if(isU(l)){var it=[];while(i<L.length&&isU(L[i]))it.push(L[i++].replace(/^\s*[-*•]\s+/,""));out.push("<ul>"+it.map(function(x){return "<li>"+inl(x)+"</li>";}).join("")+"</ul>");continue;}
-    if(isO(l)){var st=parseInt(l,10),ol=[];while(i<L.length&&isO(L[i]))ol.push(L[i++].replace(/^\s*\d+[.)]\s+/,""));out.push('<ol start="'+st+'">'+ol.map(function(x){return "<li>"+inl(x)+"</li>";}).join("")+"</ol>");continue;}
-    var para=[];while(i<L.length&&L[i].trim()&&!isT(L[i])&&!isU(L[i])&&!isO(L[i])&&!/^#{1,4}\s/.test(L[i]))para.push(L[i++]);
-    out.push("<p>"+para.map(inl).join("<br>")+"</p>");
-  }
-  return out.join("");
-}
-function aiCost(v){return "US$"+(v||0).toFixed(2).replace(".",",");}
-function aiMeta(x){
-  var k=function(n){return n>=1000?Math.round(n/1000)+"k":String(n||0);},u=x.usage;
-  // desglose de tokens: entrada sin caché, leída de caché (10% del precio), escrita en caché y salida
-  return (x.monto?usd(x.monto,0)+" · ":"")+esc(x.brokers||"")+" · "+(x.searches||0)+" búsqueda(s) · "+aiCost(x.cost)+(x.partial?" · incompleto":"")
-    +(u?"<br>Tokens: entrada "+k(u.in)+" · caché leída "+k(u.cr)+" · caché escrita "+k(u.cw)+" · salida "+k(u.out):"");
-}
-function aiSourcesHtml(src){
-  if(!src||!src.length)return "";
-  return '<p class="small" style="margin:14px 0 4px"><b>Fuentes</b></p>'+src.map(function(s){var host="";try{host=new URL(s.url).hostname.replace(/^www\./,"");}catch(e){}return '<p class="tiny" style="margin:2px 0"><a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.title||host)+'</a> <span class="muted">'+esc(host)+"</span></p>";}).join("");
 }
 function vIa(){
   var sel=aiSel(),h="";
-  h+='<div class="card"><h2>Análisis con IA</h2><p class="small muted" style="margin:6px 0 12px">Claude investiga el mercado en la web y te dice dónde colocar el capital según tu prompt y tu cartera de hoy.</p>';
-  h+='<div class="field"><label for="ai-monto">Capital a ingresar (USD)</label><input id="ai-monto" inputmode="decimal" placeholder="Ej: 1000" value="'+esc(S.ui.aiMonto||"")+'"'+(aiRun?" disabled":"")+"></div>";
+  h+='<div class="card"><h2>Preparar análisis</h2><p class="small muted" style="margin:6px 0 12px">Arma un texto con tu prompt y toda la información de tu cartera de hoy, para pegarlo en el chat de Claude.</p>';
+  h+='<div class="field"><label for="ai-monto">Capital a ingresar (USD)</label><input id="ai-monto" inputmode="decimal" placeholder="Ej: 1000" value="'+esc(S.ui.aiMonto||"")+'"></div>';
   h+='<p class="small muted" style="margin:12px 0 6px">¿En qué broker?</p><div class="chips"><button class="chip" type="button" data-aiall="1" aria-pressed="'+(!sel)+'">Todos</button>';
   S.accounts.forEach(function(a){h+='<button class="chip" type="button" data-aisel="'+esc(a)+'" aria-pressed="'+(!!sel&&sel.indexOf(a)>-1)+'">'+esc(a)+"</button>";});
-  h+="</div>";
-  h+='<div class="lotbtns" style="margin-top:14px">'+(aiRun?'<button class="btn" type="button" disabled>Analizando…</button><button class="btn ghost" id="ai-cancel" type="button">Cancelar</button>':'<button class="btn" id="ai-run" type="button">Analizar</button>')+"</div>";
-  h+='<div class="msg'+(aiRun?"":aiMsg?(aiMsg.bad?" down":" up"):"")+'" id="ai-msg" role="status">'+esc(aiRun?aiRun.status:aiMsg?aiMsg.t:"")+"</div>";
-  var T=AI_TIERS[aiTier()];
-  h+='<p class="tiny muted" style="margin:6px 0 0">Nivel <b>'+T.name+"</b>: "+T.model+" · "+T.desc+" · "+T.cost+' por análisis. Tarda 1 a 3 minutos. El nivel y el prompt se cambian en Ajustes.</p></div>';
-  // análisis en curso o el elegido del historial
-  var show=aiRun?{text:aiRun.text,running:true}:aiView?(S.ai||[]).filter(function(x){return x.id===aiView;})[0]:null;
-  if(show){
-    h+='<div class="card">'+(show.running?'<p class="small muted" style="margin:0 0 8px">Escribiendo…</p>':'<div class="row"><h2>'+fdate(show.d.slice(0,10))+" "+esc(show.d.slice(11,16))+'</h2><button class="btn ghost sm" type="button" data-aiclose="1">Cerrar</button></div><p class="tiny muted" style="margin:4px 0 10px">'+aiMeta(show)+"</p>");
-    h+='<div class="aiout" id="ai-out">'+md(show.text)+"</div>"+(show.running?"":aiSourcesHtml(show.sources))+"</div>";
+  h+='</div><div class="lotbtns" style="margin-top:14px"><button class="btn" id="ai-prep" type="button">Preparar análisis al día de hoy</button></div>';
+  h+='<div class="msg'+(aiMsg?(aiMsg.bad?" down":" up"):"")+'" id="ai-msg" role="status">'+esc(aiMsg?aiMsg.t:"")+"</div></div>";
+  if(aiText){
+    h+='<div class="card"><h2>Listo para pegar</h2><p class="small muted" style="margin:6px 0 10px">En el chat de Claude elegí <b>Opus 5.5</b>, activá la <b>búsqueda web</b> y pegá este texto.</p>';
+    h+='<textarea id="ai-text" readonly aria-label="Texto del análisis" style="min-height:240px">'+esc(aiText)+"</textarea>";
+    h+='<div class="lotbtns" style="margin-top:10px"><button class="btn" id="ai-copy" type="button">Copiar</button><a class="btn ghost" href="https://claude.ai/new" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">Abrir Claude</a></div></div>';
   }
-  // historial
-  var hist=S.ai||[];
-  h+='<div class="card"><h2>Análisis anteriores</h2>';
-  if(!hist.length)h+='<p class="small muted" style="margin:6px 0 0">Todavía no hiciste ninguno. Se guardan los últimos 10.</p>';
-  hist.forEach(function(x){
-    var c=confirmKey==="ai"+x.id;
-    h+='<div class="lot"><button class="pos" type="button" data-aiview="'+x.id+'" style="padding:0"><span><b>'+fdate(x.d.slice(0,10))+'</b> <span class="muted small">'+esc(x.d.slice(11,16))+'</span></span><span class="num small">'+aiCost(x.cost)+'</span><span class="tiny muted">'+(x.monto?usd(x.monto,0)+" · ":"")+esc(x.brokers||"")+'</span><span></span></button><div class="lotbtns"><button class="btn sm '+(c?"danger":"ghost")+'" type="button" data-aidel="'+x.id+'">'+(c?"¿Borrar?":"Borrar")+"</button></div></div>";
-  });
-  h+="</div>";
-  var uid=window.Cloud&&window.Cloud.uid?window.Cloud.uid():null;
-  h+='<div class="card"><h2>Configuración</h2><p class="small muted" style="margin:6px 0 0">Para que funcione, en Vercel (Settings → Environment Variables) tienen que estar <b>ANTHROPIC_API_KEY</b> (tu clave de la API de Claude) y <b>ALLOWED_UIDS</b> con tu ID:</p>'+(uid?'<p class="small" style="margin:8px 0 0"><code>'+esc(uid)+'</code> <button class="btn ghost sm" id="ai-copyuid" type="button">Copiar</button></p>':"")+"</div>";
   return h;
 }
-function aiPaint(){
-  aiPaintT=null;if(tab!=="ia"||!aiRun)return;
-  var o=document.getElementById("ai-out"),m=document.getElementById("ai-msg");
-  if(o)o.innerHTML=md(aiRun.text);if(m)m.textContent=aiRun.status;
-}
-function runAi(){
-  if(aiRun)return;
-  var monto=parseNum(val("ai-monto"));
-  if(!(monto>0)){aiSay("Poné el capital a ingresar.",true);return;}
-  if(!window.Cloud||!window.Cloud.token){aiSay("Iniciá sesión para usar el análisis.",true);return;}
-  aiMsg=null;
-  S.ui.aiMonto=String(monto);save(true);
-  var sel=aiSel(),brokers=sel?sel.join(", "):"Todos";
-  aiRun={text:"",status:"Preparando tu cartera…",searches:0};aiView=null;render();
-  var ctl=typeof AbortController!=="undefined"?new AbortController():null;aiAbort=ctl;
-  var prompt=aiFill(monto),done=null,err=null;
-  window.Cloud.token().then(function(tok){
-    aiRun.status="Claude está investigando…";aiPaint();
-    return fetch("/api/analisis",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok},body:JSON.stringify({prompt:prompt,tier:aiTier()}),signal:ctl?ctl.signal:undefined});
-  }).then(function(r){
-    if(!r.ok)return r.json().then(function(j){throw new Error(j&&j.message||"Error "+r.status);},function(){throw new Error("Error "+r.status);});
-    var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
-    function pump(){return rd.read().then(function(x){
-      if(x.done)return;
-      buf+=dec.decode(x.value,{stream:true});
-      var parts=buf.split("\n");buf=parts.pop();
-      parts.forEach(function(line){
-        if(!line.trim())return;var ev;try{ev=JSON.parse(line);}catch(e){return;}
-        if(ev.t==="text"){aiRun.text+=ev.v;aiRun.status="Escribiendo el análisis…";}
-        else if(ev.t==="search"){aiRun.searches=ev.n;aiRun.status="Investigando en la web… ("+ev.n+" búsqueda"+(ev.n>1?"s":"")+")";}
-        else if(ev.t==="error")err=ev.v;
-        else if(ev.t==="done")done=ev;
-      });
-      if(!aiPaintT)aiPaintT=setTimeout(aiPaint,250);
-      return pump();
-    });}
-    return pump();
-  }).then(function(){
-    if(!done&&!err)err="La respuesta se cortó antes de terminar.";
-    if(aiRun.text.trim()){
-      var e={id:Date.now(),d:new Date().toISOString().slice(0,10)+"T"+new Date().toTimeString().slice(0,5),monto:monto,brokers:brokers,text:aiRun.text,
-        cost:done?done.cost:null,searches:done?done.searches:aiRun.searches,sources:done?done.sources:[],model:done?done.model:null,tier:aiTier(),partial:!!(err||done&&done.partial),
-        usage:done&&done.usage?{in:done.usage.input_tokens,cr:done.usage.cache_read_input_tokens,cw:done.usage.cache_creation_input_tokens,out:done.usage.output_tokens}:null};
-      S.ai=[e].concat(S.ai||[]).slice(0,10);aiView=e.id;save();
-    }
-    aiRun=null;aiAbort=null;aiMsg=err?{t:err,bad:true}:null;render();
-  },function(e){
-    aiRun=null;aiAbort=null;aiMsg={t:e&&e.name==="AbortError"?"Cancelado.":(e&&e.message)||"No se pudo hacer el análisis.",bad:true};render();
-  });
-}
 function aiSettingsHtml(){
-  var tk=aiTier(),h='<div class="card"><h2>Análisis con IA</h2>';
-  h+='<p class="small muted" style="margin:6px 0 8px">Nivel del análisis:</p><div class="chips">'+Object.keys(AI_TIERS).map(function(k){return '<button class="chip" type="button" data-aitier="'+k+'" aria-pressed="'+(k===tk)+'">'+AI_TIERS[k].name+"</button>";}).join("")+"</div>";
-  h+='<p class="small" style="margin:8px 0 14px"><b>'+AI_TIERS[tk].model+"</b> · "+AI_TIERS[tk].desc+' · <span class="muted">'+AI_TIERS[tk].cost+" por análisis</span></p>";
-  h+='<p class="small muted" style="margin:0 0 10px">Este es el prompt que recibe Claude. La app reemplaza estos marcadores con tus datos de hoy: <code>{fecha}</code> <code>{portfolio}</code> <code>{reparto}</code> <code>{monto}</code> <code>{broker}</code>. Si sacás alguno, esos datos se agregan igual al final.</p>';
+  var h='<div class="card"><h2>Prompt del análisis</h2><p class="small muted" style="margin:6px 0 10px">Es el texto que se arma en la pestaña Análisis. La app reemplaza estos marcadores con tus datos de hoy: <code>{fecha}</code> <code>{portfolio}</code> <code>{reparto}</code> <code>{detalle}</code> <code>{monto}</code> <code>{broker}</code>. Si sacás alguno, esos datos se agregan igual al final.</p>';
   h+='<textarea id="ai-prompt" aria-label="Prompt del análisis" style="min-height:260px">'+esc(aiPrompt())+"</textarea>";
   h+='<div class="lotbtns" style="margin-top:10px"><button class="btn" id="ai-save" type="button">Guardar prompt</button><button class="btn ghost" id="ai-reset" type="button">Volver al original</button></div><div class="msg" id="ai-pmsg" role="status"></div></div>';
   return h;
@@ -1666,26 +1589,25 @@ document.addEventListener("click",function(e){
   if(el.dataset.pos){var pr=el.dataset.pos.split("|");detail={a:pr[0],s:pr[1]};closing=null;editing=null;msg="";confirmKey=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.back){detail=null;closing=null;editing=null;estView=false;msg="";confirmKey=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.lotclose){closing={lot:Number(el.dataset.lotclose),pct:100};editing=null;msg="";render();return;}
-  if(el.dataset.aitier){S.set.aiTier=el.dataset.aitier;save();render();return;}
-  if(el.dataset.aiall){if(!aiRun){delete S.ui.aiSel;save(true);render();}return;}
+  if(el.dataset.aiall){delete S.ui.aiSel;save(true);render();return;}
   if(el.dataset.aisel){
-    if(aiRun)return;
     var cur=aiSel()||[],nm=el.dataset.aisel,ix=cur.indexOf(nm);
     if(ix>-1)cur.splice(ix,1);else cur.push(nm);
     if(!cur.length||cur.length===S.accounts.length)delete S.ui.aiSel;else S.ui.aiSel=cur;
     save(true);render();return;
   }
-  if(el.dataset.aiview){aiView=Number(el.dataset.aiview);confirmKey=null;render();var o=document.getElementById("ai-out");if(o)o.scrollIntoView({block:"start"});return;}
-  if(el.dataset.aiclose){aiView=null;render();return;}
-  if(el.dataset.aidel){
-    var k="ai"+el.dataset.aidel;
-    if(confirmKey!==k){confirmKey=k;render();return;}
-    S.ai=(S.ai||[]).filter(function(x){return String(x.id)!==el.dataset.aidel;});if(aiView===Number(el.dataset.aidel))aiView=null;
-    confirmKey=null;save();render();return;
+  if(el.id==="ai-prep"){
+    var monto=parseNum(val("ai-monto"));
+    if(!(monto>0)){aiSay("Poné el capital a ingresar.",true);return;}
+    S.ui.aiMonto=String(monto);save(true);aiText=aiFill(monto);aiMsg=null;render();
+    var ta=document.getElementById("ai-text");if(ta)ta.scrollIntoView({block:"start"});return;
   }
-  if(el.id==="ai-run"){S.ui.aiMonto=val("ai-monto");runAi();return;}
-  if(el.id==="ai-cancel"){if(aiAbort)aiAbort.abort();return;}
-  if(el.id==="ai-copyuid"){var u=window.Cloud&&window.Cloud.uid();if(u){try{navigator.clipboard.writeText(u).then(function(){el.textContent="Copiado";});}catch(e){}}return;}
+  if(el.id==="ai-copy"){
+    var tx=document.getElementById("ai-text");
+    var ok=function(){el.textContent="Copiado ✓";},manual=function(){if(tx){tx.focus();tx.select();}el.textContent="Seleccionado: copialo a mano";};
+    try{navigator.clipboard.writeText(aiText).then(ok,manual);}catch(x){manual();}
+    return;
+  }
   if(el.id==="ai-save"){
     var tp=val("ai-prompt");
     if(!tp.trim()){say("ai-pmsg","El prompt no puede quedar vacío.",true);return;}
@@ -1945,9 +1867,6 @@ window.Cloud={
     App.cloud({msg:"Entrando…",bad:false});
     signInWithEmailAndPassword(auth,email,pw).catch(e=>App.cloud({msg:errText(e),bad:true}));
   },
-  // sesión para la función de análisis de Vercel: el token prueba que sos vos; el ID se carga en ALLOWED_UIDS
-  token(){return auth.currentUser?auth.currentUser.getIdToken():Promise.reject(new Error("Iniciá sesión."));},
-  uid(){return auth.currentUser?auth.currentUser.uid:null;},
   signOut(){
     flush().then(ok=>{
       if(!ok||dirty){sync("Hay cambios sin subir. Revisá tu conexión y probá de nuevo.",true);return;}
