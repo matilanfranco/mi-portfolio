@@ -744,30 +744,38 @@ function benchOf(flows,ser){
   var val=units*pxNow,gain=val;flows.forEach(function(x){gain+=x.v;});
   return {val:val,gain:gain,irr:xirr(flows.concat([{d:today(),v:val}]))};
 }
-// precios diarios de VOO para la comparación (con dividendos reinvertidos si Twelve Data lo permite):
-// se guardan en este dispositivo, no en la cuenta, y se actualizan una vez por día
-var BKEY="mi-portfolio-bench",benchBusy=false;
+// S&P 500 para comparar: precio diario de VOO (Twelve Data) y sus dividendos (función de Vercel → Yahoo).
+// Los dividendos se reinvierten el día ex-dividendo, netos de tu misma retención, para que la comparación sea pareja
+// con tu cartera. Se guarda en este dispositivo (no en la cuenta) y se actualiza una vez por día.
+var BKEY="mi-portfolio-bench2",benchBusy=false;
 function benchSeries(from){
   var b=null;try{b=JSON.parse(localStorage.getItem(BKEY)||"null");}catch(e){}
   var key=(S.set.twelvedata||"").trim();
-  if(key&&!benchBusy&&from&&(!b||b.d!==today()||b.from>from)){
+  if(key&&!benchBusy&&from&&(!b||b.d!==today()||b.from>addDays(from,-10))){
     benchBusy=true;
-    var url="https://api.twelvedata.com/time_series?symbol=VOO&interval=1day&start_date="+addDays(from,-10)+"&end_date="+today()+"&outputsize=5000&order=asc&apikey="+encodeURIComponent(key);
-    var get=function(adj){return getJson(url+(adj?"&adjust=all":""),20000).then(function(j){if(!j||j.status==="error"||!Array.isArray(j.values))throw new Error((j&&j.message)||"sin datos");return j.values;});};
-    get(true).then(function(v){return {v:v,adj:true};},function(){return get(false).then(function(v){return {v:v,adj:false};});}).then(function(r){
-      var px={};r.v.forEach(function(x){var c=Number(x.close);if(c>0)px[String(x.datetime).slice(0,10)]=c;});
-      try{localStorage.setItem(BKEY,JSON.stringify({d:today(),from:addDays(from,-10),adj:r.adj,px:px}));}catch(e){}
+    var f2=addDays(from,-10);
+    var prices=getJson("https://api.twelvedata.com/time_series?symbol=VOO&interval=1day&start_date="+f2+"&end_date="+today()+"&outputsize=5000&order=asc&apikey="+encodeURIComponent(key),20000)
+      .then(function(j){if(!j||j.status==="error"||!Array.isArray(j.values))throw new Error((j&&j.message)||"sin datos");return j.values;});
+    var divs=getJson("/api/dividends?symbol=VOO&start_date="+f2,20000).then(function(j){return j&&Array.isArray(j.dividends)?j.dividends:null;},function(){return null;});
+    Promise.all([prices,divs]).then(function(r){
+      var price={};r[0].forEach(function(x){var c=Number(x.close);if(c>0)price[String(x.datetime).slice(0,10)]=c;});
+      try{localStorage.setItem(BKEY,JSON.stringify({d:today(),from:f2,price:price,divs:r[1]}));}catch(e){}
       benchBusy=false;if(opened&&(tab==="res"||tab==="sta"||tab==="bro"))render();
     },function(){benchBusy=false;});
   }
-  return b&&b.px?b:null;
+  if(!b||!b.price)return null;
+  var tax=divTax(),dv={},units=1,px={};
+  (b.divs||[]).forEach(function(x){var a=Number(x.amount);if(a>0)dv[x.ex_date]=(dv[x.ex_date]||0)+a;});
+  Object.keys(b.price).sort().forEach(function(d){var p=b.price[d];if(dv[d])units+=units*dv[d]*(1-tax)/p;px[d]=units*p;});
+  // px: con dividendos netos reinvertidos · price: solo precio (como el índice publicado)
+  return {px:px,price:b.price,net:!!b.divs};
 }
 // todo el rendimiento junto, para no recalcular en cada tarjeta
 function perf(broker){
   var r=strat(broker),f=stratFlows(broker);
   r.irr=xirr(f.concat([{d:today(),v:r.val}]));
   var b=benchSeries(r.first);
-  r.bench=b?benchOf(f,b.px):null;r.benchAdj=b&&b.adj;r.benchMissing=!(S.set.twelvedata||"").trim();
+  r.bench=b?benchOf(f,b.px):null;r.benchAdj=b&&b.net;r.benchMissing=!(S.set.twelvedata||"").trim();
   return r;
 }
 // Rendimiento ponderado en el tiempo (TWR), como la cuotaparte de un fondo: cada día rinde
@@ -1211,15 +1219,16 @@ function vSta(){
       if(ks.length)ks=allK.filter(function(k){return k>=ks[0];});
       var tw=ks.length>1?twrSeries(ks,a).pop().v:null;
       var p0=bs&&ks.length?pxOn(bs.px,ks[0]):null,p1=bs&&ks.length?pxOn(bs.px,ks[ks.length-1]):null,spx=p0>0&&p1>0?(p1/p0-1)*100:null;
+      var q0=bs&&ks.length?pxOn(bs.price,ks[0]):null,q1=bs&&ks.length?pxOn(bs.price,ks[ks.length-1]):null,spp=q0>0&&q1>0?(q1/q0-1)*100:null;
       h+='<div class="lot"><div class="row small"><b>'+esc(a)+'</b><span class="num"><b>'+usd(v,0)+"</b></span></div>";
       h+='<div class="row tiny"><span class="muted">'+(t.total?(v/t.total*100).toFixed(1)+"% de tu cartera":"")+'</span><span class="num '+cls(Q.total)+'">Resultado '+signUsd(Q.total)+"</span></div>";
       if(tw!=null){
         h+='<div class="row tiny" style="margin-top:6px"><span class="muted">TWR desde '+fdate(ks[0])+'</span><span class="num '+cls(tw)+'"><b>'+pct(tw,true)+"</b></span></div>";
-        if(spx!=null){var dpt=tw-spx;h+='<div class="row tiny"><span class="muted">S&P 500 en el mismo período</span><span class="num '+cls(spx)+'">'+pct(spx,true)+'</span></div><div class="row tiny"><span><b>'+(dpt>=0?"Le ganás al S&P 500":"El S&P 500 te gana")+'</b></span><span class="num '+cls(dpt)+'"><b>'+(dpt>0?"+":"")+dpt.toFixed(2)+" pts</b></span></div>";}
+        if(spx!=null){var dpt=tw-spx;h+='<div class="row tiny"><span class="muted">S&P 500 en el mismo período'+(bs.net?" (con dividendos netos)":"")+'</span><span class="num '+cls(spx)+'">'+pct(spx,true)+(bs.net&&spp!=null?' <span class="muted">· índice '+pct(spp,true)+"</span>":"")+'</span></div><div class="row tiny"><span><b>'+(dpt>=0?"Le ganás al S&P 500":"El S&P 500 te gana")+'</b></span><span class="num '+cls(dpt)+'"><b>'+(dpt>0?"+":"")+dpt.toFixed(2)+" pts</b></span></div>";}
       }
       h+="</div>";
     });
-    h+='</div><p class="tiny muted" style="margin:10px 0 0">TWR: cuánto rindió lo que tenías en cada broker, sin contar la plata que pusiste o sacaste. Se compara con lo que rindió el S&P 500 (VOO, con dividendos) entre las mismas fechas.'+(bs?"":" Para la comparación hace falta tu clave de Twelve Data.")+"</p></div>";
+    h+='</div><p class="tiny muted" style="margin:10px 0 0">TWR: cuánto rindió lo que tenías en cada broker, sin contar la plata que pusiste o sacaste. Se compara con lo que rindió el S&P 500 (VOO) entre las mismas fechas, con sus dividendos reinvertidos y netos de tu misma retención ('+Math.round(divTax()*100)+'%); "índice" es solo el precio, como el que se publica.'+(bs?"":" Para la comparación hace falta tu clave de Twelve Data.")+"</p></div>";
   }
   // 8) días registrados
   var keys=Object.keys(S.snaps).sort(),best=null,worst=null,peak=0,dd=0;
