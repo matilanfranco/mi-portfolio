@@ -57,7 +57,9 @@ module.exports = async function (req, res) {
   function send(o) { res.write(JSON.stringify(o) + "\n"); }
 
   const client = new Anthropic();
-  const messages = [{ role: "user", content: prompt }];
+  // el prompt va marcado para caché: así la búsqueda web va guardando en caché lo que lee después de cada resultado,
+  // y en cada paso de la investigación lo ya leído se relee al 10% del precio en lugar de pagarse completo
+  const messages = [{ role: "user", content: [{ type: "text", text: prompt, cache_control: { type: "ephemeral" } }] }];
   const total = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } };
   const sources = {};
   let searches = 0, model = MODEL, partial = false, stopReason = null, stream = null;

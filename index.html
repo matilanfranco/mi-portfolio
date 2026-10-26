@@ -1362,7 +1362,12 @@ function md(src){
   return out.join("");
 }
 function aiCost(v){return "US$"+(v||0).toFixed(2).replace(".",",");}
-function aiMeta(x){return (x.monto?usd(x.monto,0)+" · ":"")+esc(x.brokers||"")+" · "+(x.searches||0)+" búsqueda(s) · "+aiCost(x.cost)+(x.partial?" · incompleto":"");}
+function aiMeta(x){
+  var k=function(n){return n>=1000?Math.round(n/1000)+"k":String(n||0);},u=x.usage;
+  // desglose de tokens: entrada sin caché, leída de caché (10% del precio), escrita en caché y salida
+  return (x.monto?usd(x.monto,0)+" · ":"")+esc(x.brokers||"")+" · "+(x.searches||0)+" búsqueda(s) · "+aiCost(x.cost)+(x.partial?" · incompleto":"")
+    +(u?"<br>Tokens: entrada "+k(u.in)+" · caché leída "+k(u.cr)+" · caché escrita "+k(u.cw)+" · salida "+k(u.out):"");
+}
 function aiSourcesHtml(src){
   if(!src||!src.length)return "";
   return '<p class="small" style="margin:14px 0 4px"><b>Fuentes</b></p>'+src.map(function(s){var host="";try{host=new URL(s.url).hostname.replace(/^www\./,"");}catch(e){}return '<p class="tiny" style="margin:2px 0"><a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.title||host)+'</a> <span class="muted">'+esc(host)+"</span></p>";}).join("");
@@ -1437,7 +1442,8 @@ function runAi(){
     if(!done&&!err)err="La respuesta se cortó antes de terminar.";
     if(aiRun.text.trim()){
       var e={id:Date.now(),d:new Date().toISOString().slice(0,10)+"T"+new Date().toTimeString().slice(0,5),monto:monto,brokers:brokers,text:aiRun.text,
-        cost:done?done.cost:null,searches:done?done.searches:aiRun.searches,sources:done?done.sources:[],model:done?done.model:null,partial:!!(err||done&&done.partial)};
+        cost:done?done.cost:null,searches:done?done.searches:aiRun.searches,sources:done?done.sources:[],model:done?done.model:null,partial:!!(err||done&&done.partial),
+        usage:done&&done.usage?{in:done.usage.input_tokens,cr:done.usage.cache_read_input_tokens,cw:done.usage.cache_creation_input_tokens,out:done.usage.output_tokens}:null};
       S.ai=[e].concat(S.ai||[]).slice(0,10);aiView=e.id;save();
     }
     aiRun=null;aiAbort=null;aiMsg=err?{t:err,bad:true}:null;render();
