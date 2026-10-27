@@ -875,6 +875,59 @@ function vRes(){
   h+=stratCard(P);
   h+=chartCard();
   h+=allocCard(t);
+  h+=moversCard();
+  return h;
+}
+/* ---------- novedades: las grandes empresas que más suben y bajan ----------
+   Aparte de tu estrategia: es para tener algo que mirar. Los datos vienen de Yahoo por la función de Vercel
+   api/movers.js (sin clave ni créditos) y se guardan 15 minutos en este dispositivo. */
+var MOV_LIST="AAPL MSFT NVDA GOOGL AMZN META AVGO TSLA BRK.B LLY JPM V MA WMT ORCL XOM UNH NFLX COST JNJ HD PG ABBV BAC KO PLTR AMD CRM CVX MRK CSCO PEP TMO ADBE WFC IBM GE MCD ABT LIN ACN DIS INTU QCOM TXN NOW ISRG AMGN CAT GS UBER "
+  +"TSM ASML NVO SAP MELI BABA SHOP SONY TM AZN NVS ARM SPOT";
+var MKEY="mi-portfolio-movers",MV={q:null,ts:0,key:"",busy:false,err:null};
+try{var mv0=JSON.parse(localStorage.getItem(MKEY)||"null");if(mv0&&Array.isArray(mv0.q)){MV.q=mv0.q;MV.ts=mv0.ts;MV.key=mv0.key;}}catch(e){}
+function movList(){
+  var out=[];String(S.set.movers||MOV_LIST).toUpperCase().split(/[\s,;]+/).forEach(function(s){if(/^[A-Z0-9.\-]{1,12}$/.test(s)&&out.indexOf(s)<0)out.push(s);});
+  return out.slice(0,100);
+}
+function loadMovers(){
+  var l=movList(),key=l.join(",");
+  if(MV.busy||!l.length||(MV.key===key&&Date.now()-MV.ts<15*60000))return;
+  MV.busy=true;MV.err=null;
+  getJson("/api/movers?symbols="+encodeURIComponent(key),60000).then(function(j){
+    if(!j||!Array.isArray(j.quotes))throw new Error("sin datos");
+    MV.q=j.quotes;MV.ts=Date.now();MV.key=key;
+    try{localStorage.setItem(MKEY,JSON.stringify({q:MV.q,ts:MV.ts,key:key}));}catch(e){}
+  }).catch(function(){MV.err="No se pudieron traer las novedades. Probá más tarde.";}).then(function(){MV.busy=false;if(tab==="res")render();});
+}
+function moversCard(){
+  var k=["d1","d3","d5"].indexOf(S.ui.movK)>-1?S.ui.movK:"d1";
+  var h='<div class="card"><div class="row"><h2>Novedades</h2><div class="chips">';
+  [["d1","Día"],["d3","3 días"],["d5","Semana"]].forEach(function(o){h+='<button class="chip" type="button" data-movk="'+o[0]+'" aria-pressed="'+(k===o[0])+'">'+o[1]+"</button>";});
+  h+="</div></div>";
+  var q=(MV.q||[]).filter(function(x){return x[k]!=null;});
+  if(!q.length){
+    h+='<p class="small muted" style="margin:12px 0 0">'+esc(MV.err||(MV.busy?"Buscando las novedades…":"Todavía sin datos."))+"</p></div>";
+    return h;
+  }
+  var held={};positions().forEach(function(p){held[company(p.s)]=1;});
+  q.sort(function(a,b){return b[k]-a[k];});
+  function rows(list){
+    return list.map(function(x){
+      return '<div class="row small" style="margin-top:8px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>'+esc(x.s)+"</b>"+(held[company(x.s)]?' <span class="pill small ok">tenés</span>':"")
+        +(x.name?' <span class="tiny muted">'+esc(x.name)+"</span>":"")+'</span><span class="num" style="white-space:nowrap">'+usd(x.price)+' <b class="'+cls(x[k])+'">'+pct(x[k],true)+"</b></span></div>";
+    }).join("");
+  }
+  var n=Math.min(5,Math.floor(q.length/2)||1);
+  h+='<p class="small" style="margin:12px 0 0"><b>Las que más suben</b></p>'+rows(q.slice(0,n));
+  h+='<p class="small" style="margin:14px 0 0"><b>Las que más bajan</b></p>'+rows(q.slice(-n).reverse());
+  var hm=new Date(MV.ts).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+  h+='<p class="tiny muted" style="margin:12px 0 0">Entre '+q.length+" grandes empresas de EE.UU. y ADR (la lista se cambia en Ajustes). 3 días y semana cuentan ruedas de mercado. Datos de Yahoo, de las "+hm.replace(/\.$/,"")+(MV.err?". "+esc(MV.err):"")+".</p></div>";
+  return h;
+}
+function moversSettingsHtml(){
+  var h='<div class="card"><h2>Novedades</h2><p class="small muted" style="margin:6px 0 10px">Las empresas que se comparan en la tarjeta Novedades del Resumen (hasta 100, separadas por espacio o coma).</p>';
+  h+='<textarea id="mv-list" autocapitalize="characters" spellcheck="false" aria-label="Empresas de Novedades" style="min-height:120px">'+esc(movList().join(" "))+"</textarea>";
+  h+='<div class="lotbtns" style="margin-top:10px"><button class="btn" id="mv-save" type="button">Guardar lista</button><button class="btn ghost" id="mv-reset" type="button">Volver a la original</button></div><div class="msg" id="mv-msg" role="status"></div></div>';
   return h;
 }
 function chartCard(){
@@ -1464,6 +1517,7 @@ function vAju(){
   h+='<p class="tiny muted" style="margin:0">Cripto y CEDEARs no necesitan clave. Las claves se guardan en tus datos (y en tu cuenta), nunca en el código.</p></div>';
   h+=rebuildHtml();
   h+=aiSettingsHtml();
+  h+=moversSettingsHtml();
   h+='<div class="card"><h2>Brokers</h2><div class="chips" style="margin-top:10px">'+S.accounts.map(function(a){return '<span class="pill small">'+esc(a)+"</span>";}).join("")+'</div><div style="display:flex;gap:8px;margin-top:12px"><input id="s-acc" placeholder="Nuevo broker" aria-label="Nuevo broker"><button class="btn" id="s-addacc" type="button" style="flex:none">Agregar</button></div></div>';
   h+='<div class="card"><h2>Copia de seguridad</h2><p class="small muted" style="margin:6px 0 12px">'+(cloud.user?"Tus datos ya se guardan en tu cuenta. Igual podés copiarlos y guardarlos en tus notas.":"Sin cuenta, los datos viven solo en este navegador. Si borrás datos del sitio o cambiás de teléfono se pierden, así que copiá la copia una vez por mes y guardala en tus notas.")+'</p>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b-copy" type="button">Copiar copia</button><button class="btn ghost" id="b-imp" type="button">Importar copia</button></div>';
@@ -1487,6 +1541,7 @@ function render(){
   var v={res:vRes,bro:vBro,mov:vMov,sta:vSta,ia:vIa,aju:vAju}[tab]();
   document.getElementById("view").innerHTML='<div style="display:flex;flex-direction:column;gap:16px">'+v+"</div>";
   if(tab==="mov")syncForm();
+  if(tab==="res")loadMovers();
   paintStatus();
 }
 function syncForm(){
@@ -1671,6 +1726,12 @@ document.addEventListener("click",function(e){
     var ok=function(){el.textContent="Copiado ✓";},manual=function(){if(tx){tx.focus();tx.select();}el.textContent="Seleccionado: copialo a mano";};
     try{navigator.clipboard.writeText(aiText).then(ok,manual);}catch(x){manual();}
     return;
+  }
+  if(el.dataset.movk){S.ui.movK=el.dataset.movk;save(true);render();return;}
+  if(el.id==="mv-save"||el.id==="mv-reset"){
+    if(el.id==="mv-reset")delete S.set.movers;
+    else{var ml=val("mv-list").trim();if(!ml){say("mv-msg","Poné al menos una empresa.",true);return;}S.set.movers=ml;S.set.movers=movList().join(" ");}
+    save();render();say("mv-msg",el.id==="mv-reset"?"Volviste a la lista original.":"Guardada: "+movList().length+" empresas. Se actualiza al abrir el Resumen.");return;
   }
   if(el.id==="ai-save"){
     var tp=val("ai-prompt");
