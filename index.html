@@ -895,7 +895,6 @@ function vRes(){
   if(t.extN)h+='<div class="tiny num" style="margin-top:4px"><span class="muted">Fuera de horario </span><span class="'+cls(t.ext)+'">'+signUsd(t.ext)+" ("+pct(t.ext/(t.total-t.ext)*100,true)+")</span></div>";
   if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
   h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
-  h+=reviewCard(ps,t,P);
   h+=stratCard(P);
   h+=chartCard();
   h+=allocCard(t);
@@ -1378,30 +1377,6 @@ function brokerTwr(a,bs){
   var q0=bs&&ks.length?pxOn(bs.price,ks[0]):null,q1=bs&&ks.length?pxOn(bs.price,ks[ks.length-1]):null;
   return {ks:ks,tw:tw,spx:p0>0&&p1>0?(p1/p0-1)*100:null,spp:q0>0&&q1>0?(q1/q0-1)*100:null};
 }
-// "Para revisar": va en el Resumen y aparece solo si hay algo
-function reviewCard(ps,t,P){
-  // 6) para revisar
-  var al=[];
-  ps.forEach(function(p){
-    if(p.asset.kind==="copy")return;
-    var old=lotsOf(p.a,p.s).open.filter(function(x){return x.cost!=null&&p.asset.price!=null&&dayDiff(x.d,today())>180&&x.q*p.asset.price<x.cost*x.q/x.q0;});
-    if(!old.length)return;
-    var cost=old.reduce(function(s,x){return s+x.cost*x.q/x.q0;},0),val=old.reduce(function(s,x){return s+x.q*p.asset.price;},0),loss=toUsd(p.asset,val-cost);
-    var age=Math.round(dayDiff(old.reduce(function(m,x){return x.d<m?x.d:m;},old[0].d),today())/30);
-    al.push(symHtml(p.s)+" en "+esc(p.a)+': <span class="down">'+signUsd(loss)+" ("+pct((val/cost-1)*100,true)+")</span> en compras de hace más de 6 meses (la más vieja, "+age+" meses).");
-  });
-  var core=0,byCo={};
-  Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k];if(isCore(b.s)){core+=b.val;return;}if(b.kind==="cash")return;
-    var c=b.kind==="copy"||b.kind==="crypto"?"k:"+b.s:company(b.s),m=byCo[c]||(byCo[c]={val:0,syms:[]});m.val+=b.val;m.syms.push(b.s);});
-  Object.keys(byCo).forEach(function(c){var m=byCo[c],w=m.val/t.total*100;if(w>15)al.push((m.syms.length>1?esc(coLabel(c,m.syms)):symHtml(m.syms[0]))+" pesa "+w.toFixed(1)+"% de tu cartera: mucha concentración en un solo activo.");});
-  var nOdd=0;ps.forEach(function(p){lotsOf(p.a,p.s).open.forEach(function(x){if(pxOdd(p.asset,x.p))nOdd++;});});
-  if(nOdd)al.push(nOdd+" compra(s) con ⚠ precio dudoso: revisalas en Cartera.");
-  if(estBuys().length)al.push(estBuys().length+" compra(s) con precio estimado: el resultado no es exacto hasta que las corrijas.");
-  if(P.missing)al.push(P.missing+" operación(es) sin precio no entran en los cálculos.");
-  if(!al.length)return "";
-  return '<div class="card"><h2>Para revisar</h2><div style="margin-top:6px">'+al.map(function(x){return '<p class="small" style="margin:8px 0 0">• '+x+"</p>";}).join("")+"</div>"
-    +(core>0?'<p class="tiny muted" style="margin:10px 0 0">Tu base S&amp;P 500 pesa '+(core/t.total*100).toFixed(1)+'% de la cartera. Es tu núcleo: no cuenta como concentración.</p>':"")+"</div>";
-}
 function cloudHtml(){
   var h='<div class="card"><h2>Cuenta</h2>';
   h+='<p class="small" style="margin:6px 0 0">Sesión iniciada como <b>'+esc(cloud.user||"")+'</b>. Tus datos se guardan en tu cuenta y se ven igual en todos tus dispositivos.</p>';
@@ -1575,6 +1550,8 @@ function vAju(){
 }
 
 /* ---------- render y eventos ---------- */
+// al entrar a una pestaña: Cartera ordenada por valor y el gráfico de evolución con todo el período
+function tabDefaults(){if(tab==="bro")S.ui.carSort="val";if(tab==="res")S.ui.range="all";}
 function render(){
   var tb=document.getElementById("tabs");
   tb.innerHTML=TABS.map(function(t){return '<button class="tab" role="tab" type="button" data-tab="'+t[0]+'" aria-selected="'+(t[0]===tab)+'">'+t[1]+"</button>";}).join("");
@@ -1732,7 +1709,7 @@ function submitMov(){
 
 document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
-  if(el.dataset.tab){tab=el.dataset.tab;msg="";confirmKey=null;detail=null;closing=null;editing=null;estView=false;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
+  if(el.dataset.tab){tab=el.dataset.tab;tabDefaults();msg="";confirmKey=null;detail=null;closing=null;editing=null;estView=false;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.go){tab=el.dataset.go;render();return;}
   if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
   if(el.dataset.series){S.ui.series=el.dataset.series;save(true);render();return;}
@@ -1933,7 +1910,7 @@ window.App={
   open:function(){
     if(opened)return;
     opened=true;document.body.classList.remove("locked");
-    render();snapshot();refreshPrices();
+    tabDefaults();render();snapshot();refreshPrices();
   },
   // cierre de sesión: no deja datos en este navegador
   wipe:function(){
