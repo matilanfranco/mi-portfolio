@@ -18,18 +18,18 @@
 :root{
   --bg:#F2F4F0;--surface:#FFFFFF;--surface2:#E8ECE6;--fg:#141A16;--muted:#5B665F;--line:#D8DED6;
   --accent:#1B6B52;--accent-fg:#FFFFFF;--up:#17803D;--down:#B4390F;--warn:#9A6A00;
-  --c-us:#1B6B52;--c-crypto:#C98A12;--c-cedear:#2F6DB5;--c-cash:#8A948D;--c-manual:#8456B8;--c-copy:#B5487A;
+  --c-us:#1B6B52;--c-etf:#0E7C86;--c-crypto:#C98A12;--c-cedear:#2F6DB5;--c-cash:#8A948D;--c-manual:#8456B8;--c-copy:#B5487A;
   --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --serif:"Fraunces",Georgia,"Times New Roman",serif;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#0E1411;--surface:#161E19;--surface2:#1E2823;--fg:#E8EEE9;--muted:#94A199;--line:#2A362F;
   --accent:#4FC39A;--accent-fg:#0E1411;--up:#4ADE80;--down:#FF8A5C;--warn:#E3B341;
-  --c-us:#4FC39A;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;--c-copy:#E58AB5;color-scheme:dark}}
+  --c-us:#4FC39A;--c-etf:#4CC6D0;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;--c-copy:#E58AB5;color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0E1411;--surface:#161E19;--surface2:#1E2823;--fg:#E8EEE9;--muted:#94A199;--line:#2A362F;
   --accent:#4FC39A;--accent-fg:#0E1411;--up:#4ADE80;--down:#FF8A5C;--warn:#E3B341;
-  --c-us:#4FC39A;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;--c-copy:#E58AB5;color-scheme:dark}
+  --c-us:#4FC39A;--c-etf:#4CC6D0;--c-crypto:#E3A93A;--c-cedear:#6FA3E8;--c-cash:#8A948D;--c-manual:#B58AE6;--c-copy:#E58AB5;color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.4;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
@@ -441,7 +441,7 @@ function refreshPrices(){
   if(us.length)jobs.push(["Acciones USA",function(){
     var got={};
     return getJson("/api/quotes?symbols="+encodeURIComponent(us.join(",")),30000).then(function(j){
-      (j&&Array.isArray(j.quotes)?j.quotes:[]).forEach(function(q){if(setPrice(q.s,Number(q.price),Number(q.prev),"Yahoo",Number(q.reg)))got[q.s]=1;});
+      (j&&Array.isArray(j.quotes)?j.quotes:[]).forEach(function(q){if(setPrice(q.s,Number(q.price),Number(q.prev),"Yahoo",Number(q.reg))){got[q.s]=1;if(q.type)S.assets[q.s].etf=q.type==="ETF";}});
     },function(){}).then(function(){
       var rest=us.filter(function(s){return !got[s];});
       if(!rest.length)return "ok";
@@ -907,7 +907,7 @@ function vRes(){
    api/movers.js (sin clave ni créditos) y se guardan 15 minutos en este dispositivo. */
 var MOV_LIST="AAPL MSFT NVDA GOOGL AMZN META AVGO TSLA BRK.B LLY JPM V MA WMT ORCL XOM UNH NFLX COST JNJ HD PG ABBV BAC KO PLTR AMD CRM CVX MRK CSCO PEP TMO ADBE WFC IBM GE MCD ABT LIN ACN DIS INTU QCOM TXN NOW ISRG AMGN CAT GS UBER "
   +"TSM ASML NVO SAP MELI BABA SHOP SONY TM AZN NVS ARM SPOT";
-var MKEY="mi-portfolio-movers",MV={q:null,ts:0,key:"",busy:false,err:null};
+var MKEY="mi-portfolio-movers",MV={q:null,ts:0,key:"",busy:false,err:null,failTs:0};
 try{var mv0=JSON.parse(localStorage.getItem(MKEY)||"null");if(mv0&&Array.isArray(mv0.q)){MV.q=mv0.q;MV.ts=mv0.ts;MV.key=mv0.key;}}catch(e){}
 function movList(){
   var out=[];String(S.set.movers||MOV_LIST).toUpperCase().split(/[\s,;]+/).forEach(function(s){if(/^[A-Z0-9.\-]{1,12}$/.test(s)&&out.indexOf(s)<0)out.push(s);});
@@ -915,13 +915,14 @@ function movList(){
 }
 function loadMovers(){
   var l=movList(),key=l.join(",");
-  if(MV.busy||!l.length||(MV.key===key&&Date.now()-MV.ts<15*60000))return;
+  // si falló hace poco, espera 2 minutos: si no, cada redibujo volvería a intentarlo sin parar
+  if(MV.busy||!l.length||(MV.key===key&&Date.now()-MV.ts<15*60000)||Date.now()-MV.failTs<2*60000)return;
   MV.busy=true;MV.err=null;
   getJson("/api/movers?symbols="+encodeURIComponent(key),60000).then(function(j){
     if(!j||!Array.isArray(j.quotes))throw new Error("sin datos");
     MV.q=j.quotes;MV.ts=Date.now();MV.key=key;
     try{localStorage.setItem(MKEY,JSON.stringify({q:MV.q,ts:MV.ts,key:key}));}catch(e){}
-  }).catch(function(){MV.err="No se pudieron traer las novedades. Probá más tarde.";}).then(function(){MV.busy=false;if(tab==="res")render();});
+  }).catch(function(){MV.err="No se pudieron traer las novedades. Probá más tarde.";MV.failTs=Date.now();}).then(function(){MV.busy=false;if(tab==="res")render();});
 }
 function moversCard(){
   var k=["d1","d3","d5"].indexOf(S.ui.movK)>-1?S.ui.movK:"d1";
@@ -994,13 +995,25 @@ function chartCard(){
   }
   return h+"</div>";
 }
+// ETF o acción: lo dice Yahoo al traer el precio; un CEDEAR toma lo de su par de EE.UU. o, si no está, la lista de índices
+function isEtf(s){
+  var a=S.assets[s],u=S.assets[sym(s)];
+  if(a&&a.etf!=null)return a.etf;
+  if(etfGroup(s))return true;
+  return !!(u&&u.etf);
+}
+var TYPES={etf:["ETF","--c-etf"],stock:["Acciones","--c-us"],crypto:["Cripto","--c-crypto"],copy:["Copy trading","--c-copy"],cash:["Efectivo","--c-cash"],manual:["Otros (valor manual)","--c-manual"]};
 function allocCard(t){
-  var cats=Object.keys(t.byCat).sort(function(a,b){return t.byCat[b]-t.byCat[a];});
+  // como el "Tipo de activo" de eToro: ETF y acciones por separado; los CEDEARs van según lo que son
+  var by={},ced=0;
+  Object.keys(t.bySym).forEach(function(k){var b=t.bySym[k],c=b.kind==="us"||b.kind==="cedear"?(isEtf(b.s)?"etf":"stock"):b.kind;by[c]=(by[c]||0)+b.val;if(b.kind==="cedear")ced+=b.val;});
+  var cats=Object.keys(by).filter(function(c){return by[c]>0;}).sort(function(a,b){return by[b]-by[a];});
   var h='<div class="card"><h2>Cómo está repartido</h2><div class="bar" style="margin-top:12px" role="img" aria-label="Reparto por tipo de activo">';
-  cats.forEach(function(c){h+='<i style="width:'+(t.byCat[c]/t.total*100).toFixed(2)+"%;background:var("+CATVAR[c]+')"></i>';});
+  cats.forEach(function(c){h+='<i style="width:'+(by[c]/t.total*100).toFixed(2)+"%;background:var("+TYPES[c][1]+')"></i>';});
   h+='</div><div class="legend">';
-  cats.forEach(function(c){var w=t.byCat[c]/t.total*100;h+='<div class="row small"><span><span class="dot" style="background:var('+CATVAR[c]+')"></span>'+CATS[c]+'</span><span class="num">'+usd(t.byCat[c])+" · "+w.toFixed(1)+"%</span></div>";});
+  cats.forEach(function(c){var w=by[c]/t.total*100;h+='<div class="row small"><span><span class="dot" style="background:var('+TYPES[c][1]+')"></span>'+TYPES[c][0]+'</span><span class="num">'+usd(by[c])+" · "+w.toFixed(1)+"%</span></div>";});
   h+="</div>";
+  if(ced>0)h+='<p class="tiny muted" style="margin:10px 0 0">En CEDEARs (pesos): '+(ced/t.total*100).toFixed(1)+"% del total, ya sumado arriba según sea ETF o acción.</p>";
   var cw=(t.byCat.crypto||0)/t.total*100;
   h+='<p class="tiny '+(cw>10?"down":"muted")+'" style="margin:12px 0 0">Cripto: '+cw.toFixed(1)+"% del total (tu objetivo: hasta 10%).</p></div>";
   return h;
@@ -1284,6 +1297,18 @@ function vSta(){
   if(!ps.length&&!T.length)return '<div class="card empty"><h2>Sin datos todavía</h2><p class="muted small">El rendimiento aparece cuando cargues posiciones.</p></div>';
   function r(l,v,c){return '<div class="row small"><span class="muted">'+l+'</span><span class="num '+(c||"")+'">'+v+"</span></div>";}
   var h="";
+  // como eToro: "Operando desde" (total) y "Rentabilidad anualizada", con el TWR de todas tus fotos, contra el S&P 500
+  var sk0=Object.keys(S.snaps).sort();
+  if(sk0.length>1){
+    var tw=twrSeries(sk0).pop().v,d0=sk0[0],d1=sk0[sk0.length-1],yrs=dayDiff(d0,d1)/365.25;
+    function ann(x){return yrs>=0.5?(Math.pow(1+x/100,1/yrs)-1)*100:null;}
+    var bs0=benchSeries(P.first),b0=bs0?pxOn(bs0.px,d0):null,b1=bs0?pxOn(bs0.px,d1):null,sp=b0>0&&b1>0?(b1/b0-1)*100:null;
+    h+='<div class="card"><h2>Tu rendimiento</h2><div class="legend" style="margin-top:8px">';
+    h+=r("Desde "+fdate(d0),pct(tw,true),cls(tw));
+    h+=r("Rentabilidad anualizada",ann(tw)==null?"— (menos de 6 meses)":pct(ann(tw),true),cls(ann(tw)));
+    if(sp!=null)h+=r("S&amp;P 500 en el mismo período",pct(sp,true)+(ann(sp)!=null?" · "+pct(ann(sp),true)+" anual":""),cls(sp));
+    h+='</div><p class="tiny muted" style="margin:10px 0 0">Cuánto rindió tu cartera sin contar la plata que pusiste o sacaste (TWR), como la de eToro. Anualizada: lo que habría rendido por año a ese ritmo.</p></div>';
+  }
   // 2) rendimiento mensual de la cartera (TWR) por año, y el TWR de cada año
   var sk=Object.keys(S.snaps).sort();
   if(sk.length>1){

@@ -2,7 +2,8 @@
 // Como eToro: price es lo último que se operó, también antes de la apertura (desde las 4:00 de Nueva York) y después
 // del cierre (hasta las 20:00), y mueve el valor de la posición; la ganancia del día es solo la de la rueda normal:
 // reg (el precio de la rueda, o su cierre) contra prev (el cierre oficial de la rueda anterior).
-// Responde {status, quotes:[{s, price, reg, prev, session}]}; session: "regular", "pre", "post" o "closed".
+// Responde {status, quotes:[{s, price, reg, prev, session, type}]}; session: "regular", "pre", "post" o "closed";
+// type: "ETF" o "EQUITY" (acción), para separarlos en el reparto.
 const MAX = 100;
 
 function yahoo(symbol, q) {
@@ -48,7 +49,7 @@ async function one(symbol) {
   const ref = day(regAt), dc = candles(daily);
   let prev = null;
   for (let i = dc.length - 1; i >= 0; i--) if (day(dc[i].t) < ref) { prev = dc[i].c; break; }
-  return { s: symbol, price: price, reg: reg, prev: prev, session: session };
+  return { s: symbol, price: price, reg: reg, prev: prev, session: session, type: m.instrumentType || null };
 }
 
 module.exports = async function (req, res) {
