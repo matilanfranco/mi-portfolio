@@ -1,7 +1,8 @@
 // Precios de acciones y ETF de EE.UU. a toda hora, desde Yahoo Finance (API no oficial, sin clave ni créditos).
-// price: lo último que se operó, también antes de la apertura (desde las 4:00 de Nueva York) y después del cierre
-// (hasta las 20:00). prev: el cierre oficial de la rueda anterior a ese precio, para la ganancia del día.
-// Responde {status, quotes:[{s, price, prev, session}]}; session: "regular", "pre", "post" o "closed".
+// Como eToro: price es lo último que se operó, también antes de la apertura (desde las 4:00 de Nueva York) y después
+// del cierre (hasta las 20:00), y mueve el valor de la posición; la ganancia del día es solo la de la rueda normal:
+// reg (el precio de la rueda, o su cierre) contra prev (el cierre oficial de la rueda anterior).
+// Responde {status, quotes:[{s, price, reg, prev, session}]}; session: "regular", "pre", "post" o "closed".
 const MAX = 100;
 
 function yahoo(symbol, q) {
@@ -30,23 +31,24 @@ async function one(symbol) {
     yahoo(symbol, "?range=10d&interval=1d"),
   ]);
   const m = intra.meta || {}, now = Date.now() / 1000;
-  const per = m.currentTradingPeriod || {}, reg = per.regular || {}, pre = per.pre || {}, post = per.post || {};
-  const off = reg.gmtoffset != null ? reg.gmtoffset : -14400;
+  const per = m.currentTradingPeriod || {}, rp = per.regular || {}, pre = per.pre || {}, post = per.post || {};
+  const off = rp.gmtoffset != null ? rp.gmtoffset : -14400;
   function day(ts) { return new Date((ts + off) * 1000).toISOString().slice(0, 10); }
   const ic = candles(intra), last = ic[ic.length - 1];
   let session = "closed";
-  if (now >= reg.start && now < reg.end) session = "regular";
+  if (now >= rp.start && now < rp.end) session = "regular";
   else if (now >= pre.start && now < pre.end) session = "pre";
   else if (now >= post.start && now < post.end) session = "post";
   // en la rueda normal manda el precio en vivo de Yahoo; fuera de ella, la última vela operada
-  let price = m.regularMarketPrice, at = m.regularMarketTime || 0;
-  if (session !== "regular" && last && last.t > at) { price = last.c; at = last.t; }
-  if (!(price > 0)) throw new Error("sin datos");
-  // cierre oficial anterior: la última vela diaria de un día anterior al del precio
-  const ref = day(at), dc = candles(daily);
+  const reg = m.regularMarketPrice, regAt = m.regularMarketTime || 0;
+  let price = reg;
+  if (session !== "regular" && last && last.t > regAt) price = last.c;
+  if (!(price > 0) || !(reg > 0)) throw new Error("sin datos");
+  // cierre oficial anterior: la última vela diaria de un día anterior al de la rueda de reg
+  const ref = day(regAt), dc = candles(daily);
   let prev = null;
   for (let i = dc.length - 1; i >= 0; i--) if (day(dc[i].t) < ref) { prev = dc[i].c; break; }
-  return { s: symbol, price: price, prev: prev, session: session };
+  return { s: symbol, price: price, reg: reg, prev: prev, session: session };
 }
 
 module.exports = async function (req, res) {

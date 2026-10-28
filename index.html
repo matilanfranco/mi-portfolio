@@ -293,8 +293,12 @@ function positions(){
     p.realUsd=p.sold>0&&p.realKnown?toUsd(a,p.real):null;
     p.val=toUsd(a,a.price==null?null:a.price*p.q);
     p.prevVal=a.prev==null?null:toUsd(a,a.prev*p.q);
-    p.day=(p.val!=null&&p.prevVal!=null)?p.val-p.prevVal:null;
+    // como eToro: la ganancia del día es la de la rueda normal; lo de antes de la apertura o después del cierre va aparte
+    var regVal=a.reg!=null?toUsd(a,a.reg*p.q):p.val;
+    p.day=(regVal!=null&&p.prevVal!=null)?regVal-p.prevVal:null;
     p.dayPct=(p.day!=null&&p.prevVal)?p.day/p.prevVal*100:null;
+    p.ext=a.reg!=null&&p.val!=null&&regVal!=null?p.val-regVal:null;p.extBase=p.ext!=null?regVal:null;
+    p.extPct=a.reg!=null&&a.price!=null?(a.price/a.reg-1)*100:null;
     if(p.known&&p.c>0&&a.price!=null){var costU=toUsd(a,p.c);p.pnl=p.val!=null&&costU!=null?p.val-costU:null;p.pnlPct=(a.price*p.q-p.c)/p.c*100;}
     out.push(p);}});
   return out;
@@ -354,7 +358,7 @@ function divIncluded(){return !S.flows.some(function(f){return !f.est;});}
 function flowsEst(){return S.flows.length>0&&S.flows.every(function(f){return f.est;});}
 function netFlows(upTo){var s=0;S.flows.forEach(function(f){if(!upTo||f.d<=upTo)s+=f.amt;});return s;}
 function totals(ps){
-  var t={total:0,day:0,dayBase:0,missing:0,byAcct:{},byCat:{},bySym:{}};
+  var t={total:0,day:0,dayBase:0,ext:0,extN:0,missing:0,byAcct:{},byCat:{},bySym:{}};
   ps.forEach(function(p){
     if(p.val==null){t.missing++;return;}
     t.total+=p.val;
@@ -364,6 +368,7 @@ function totals(ps){
     b.val+=p.val;b.q+=p.q;
     if(p.pnl!=null){b.cost+=p.val-p.pnl;}else b.costKnown=false;
     if(p.day!=null){b.day+=p.day;b.hasDay=true;t.day+=p.day;t.dayBase+=p.prevVal;}
+    if(p.ext!=null){t.ext+=p.ext;t.extN++;}
   });
   return t;
 }
@@ -381,9 +386,12 @@ function getJson(url,ms){
   var c=typeof AbortController!=="undefined"?new AbortController():null,t=setTimeout(function(){if(c)c.abort();},ms||8000);
   return fetch(url,c?{signal:c.signal}:{}).then(function(r){clearTimeout(t);if(!r.ok)throw new Error("HTTP "+r.status);return r.json();},function(e){clearTimeout(t);throw e;});
 }
-function setPrice(sym,px,prev,src){
+// reg: el precio de la rueda normal cuando price es de fuera de horario (solo Yahoo); la ganancia del día usa reg
+function setPrice(sym,px,prev,src,reg){
   var a=S.assets[sym];if(!a||!(px>0))return false;
-  a.price=px;if(prev>0)a.prev=prev;a.ts=Date.now();a.src=src;return true;
+  a.price=px;if(prev>0)a.prev=prev;a.ts=Date.now();a.src=src;
+  if(reg>0&&Math.abs(reg-px)>1e-9)a.reg=reg;else delete a.reg;
+  return true;
 }
 function listFrom(x){if(Array.isArray(x))return x;if(x&&Array.isArray(x.data))return x.data;if(x&&Array.isArray(x.results))return x.results;return [];}
 function findRow(rows,sym){
@@ -398,7 +406,10 @@ function rowPrev(r,px){
   if(r.pc!=null)return Number(r.pc);
   return null;
 }
-function syms(kind){return Object.keys(S.assets).filter(function(s){return S.assets[s].kind===kind&&hasPos(s);});}
+// solo lo que tenés hoy: una posición cerrada puede ser de una empresa que ya no cotiza y daría un error que no importa
+function syms(kind){var o={};positions().forEach(function(p){if(p.asset.kind===kind)o[p.s]=1;});return Object.keys(o);}
+// si a alguna le falta el precio, el error dice cuáles (sale en el cartel del Resumen)
+function missing(list,got){var m=list.filter(function(s){return !got[s];});if(m.length)throw new Error("sin precio para "+m.map(sym).join(", "));return "ok";}
 function hasPos(s){return S.tx.some(function(t){return t.s===s;});}
 
 function refreshPrices(){
@@ -413,50 +424,45 @@ function refreshPrices(){
   // cripto (Kraken)
   var cr=syms("crypto");
   if(cr.length)jobs.push(["Cripto",function(){
-    var map={BTC:"XBT",DOGE:"XDG"},pairs=cr.map(function(s){return (map[s]||s)+"USD";});
+    var map={BTC:"XBT",DOGE:"XDG"},pairs=cr.map(function(s){return (map[s]||s)+"USD";}),got={};
     return getJson("https://api.kraken.com/0/public/Ticker?pair="+pairs.join(",")).then(function(j){
       if(j.error&&j.error.length)throw new Error(j.error[0]);
-      var res=j.result||{},n=0;
+      var res=j.result||{};
       cr.forEach(function(s){var base=map[s]||s;
         Object.keys(res).forEach(function(k){
-          if(k.indexOf(base)>-1&&k.indexOf("USD")>-1&&k.indexOf("USDT")<0){var r=res[k];if(setPrice(s,Number(r.c[0]),Number(r.o),"Kraken"))n++;}
+          if(k.indexOf(base)>-1&&k.indexOf("USD")>-1&&k.indexOf("USDT")<0){var r=res[k];if(setPrice(s,Number(r.c[0]),Number(r.o),"Kraken"))got[s]=1;}
         });});
-      if(!n)throw new Error("sin datos");return "ok";});
+      return missing(cr,got);});
   }]);
   // acciones / ETF USA
   var us=syms("us");
   // primero Yahoo por la función de Vercel (api/quotes.js): trae también el precio antes de la apertura y después
   // del cierre, como eToro; lo que no traiga sale de Finnhub o data912, que solo dan la rueda normal
   if(us.length)jobs.push(["Acciones USA",function(){
-    var got={},sess="";
+    var got={};
     return getJson("/api/quotes?symbols="+encodeURIComponent(us.join(",")),30000).then(function(j){
-      (j&&Array.isArray(j.quotes)?j.quotes:[]).forEach(function(q){if(setPrice(q.s,Number(q.price),Number(q.prev),"Yahoo")){got[q.s]=1;sess=q.session;}});
+      (j&&Array.isArray(j.quotes)?j.quotes:[]).forEach(function(q){if(setPrice(q.s,Number(q.price),Number(q.prev),"Yahoo",Number(q.reg)))got[q.s]=1;});
     },function(){}).then(function(){
-      var tag=sess==="pre"?" (antes de la apertura)":sess==="post"?" (después del cierre)":"";
       var rest=us.filter(function(s){return !got[s];});
-      if(!rest.length)return "ok"+tag;
-      var n=us.length-rest.length;
-      return usFallback(rest).then(function(r){return n?"Yahoo "+n+tag+", resto "+r:r;});
+      if(!rest.length)return "ok";
+      return usFallback(rest,got).then(function(){return missing(us,got);});
     });
   }]);
-  function usFallback(us){
+  function usFallback(list,got){
     var key=(S.set.finnhub||"").trim();
-    if(key){
-      return Promise.all(us.map(function(s){return getJson("https://finnhub.io/api/v1/quote?symbol="+encodeURIComponent(s)+"&token="+encodeURIComponent(key)).then(function(j){return setPrice(s,Number(j.c),Number(j.pc),"Finnhub");}).catch(function(){return false;});}))
-        .then(function(r){var n=r.filter(Boolean).length;if(!n)throw new Error("Finnhub sin datos");if(n<us.length)return "parcial "+n+"/"+us.length;return "ok";});
-    }
+    if(key)return Promise.all(list.map(function(s){return getJson("https://finnhub.io/api/v1/quote?symbol="+encodeURIComponent(s)+"&token="+encodeURIComponent(key)).then(function(j){if(setPrice(s,Number(j.c),Number(j.pc),"Finnhub"))got[s]=1;}).catch(function(){});}));
     return Promise.all(["usa_stocks","usa_adrs"].map(function(e){return getJson("https://data912.com/live/"+e).then(listFrom).catch(function(){return [];});})).then(function(l){
-      var rows=l[0].concat(l[1]),n=0;
-      us.forEach(function(s){var r=findRow(rows,s);if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))n++;}});
-      if(!n)throw new Error("cargá una clave de Finnhub en Ajustes");return n<us.length?"parcial "+n+"/"+us.length:"ok";});
+      var rows=l[0].concat(l[1]);
+      list.forEach(function(s){var r=findRow(rows,s);if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))got[s]=1;}});
+    });
   }
   // CEDEARs
   var ce=syms("cedear");
   if(ce.length)jobs.push(["CEDEARs",function(){
     return getJson("https://data912.com/live/arg_cedears").then(function(j){
-      var rows=listFrom(j),n=0;
-      ce.forEach(function(s){var r=findRow(rows,sym(s));if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))n++;}});
-      if(!n)throw new Error("sin datos");return n<ce.length?"parcial "+n+"/"+ce.length:"ok";});
+      var rows=listFrom(j),got={};
+      ce.forEach(function(s){var r=findRow(rows,sym(s));if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))got[s]=1;}});
+      return missing(ce,got);});
   }]);
   return Promise.all(jobs.map(function(j){
     return j[1]().then(function(r){srcStatus[j[0]]={ok:true,t:r};},function(e){srcStatus[j[0]]={ok:false,t:(e&&e.message)||"error"};});
@@ -465,10 +471,11 @@ function refreshPrices(){
   });
 }
 function paintStatus(){var el=document.getElementById("status");if(el)el.innerHTML=statusHtml();var b=document.getElementById("refresh");if(b){b.disabled=refreshing;b.textContent=refreshing?"Actualizando…":"Actualizar precios";}}
+// si todo anduvo, solo la hora; si algo falló, un cartel que dice qué (y que quedan los últimos precios guardados)
 function statusHtml(){
-  var k=Object.keys(srcStatus);
-  var h=k.map(function(n){var s=srcStatus[n];return '<span class="pill '+(s.ok?"ok":"bad")+'">'+esc(n)+": "+esc(s.t)+"</span>";}).join("");
-  return (refreshing?'<span class="pill">Actualizando…</span>':"")+h+'<span>Últ. act.: '+ago(lastRefresh)+"</span>";
+  var bad=Object.keys(srcStatus).filter(function(n){return !srcStatus[n].ok;});
+  var h=bad.length?'<div class="banner" style="margin:0 0 8px;width:100%">No se pudo actualizar: '+bad.map(function(n){return "<b>"+esc(n)+"</b> ("+esc(srcStatus[n].t)+")";}).join("; ")+". Se muestran los últimos precios guardados.</div>":"";
+  return h+'<span>'+(refreshing?"Actualizando…":lastRefresh?"Actualizado "+ago(lastRefresh):"Sin actualizar todavía")+"</span>";
 }
 
 /* ---------- historial hacia atrás ---------- */
@@ -884,6 +891,8 @@ function vRes(){
   h+='<div class="row small" style="margin-top:8px"><span class="'+cls(t.day)+' num">Hoy '+(t.dayBase?usd(t.day)+" ("+pct(dayPct,true)+")":"—")+'</span>';
   h+='<span class="'+cls(P.total)+' num">Resultado '+signUsd(P.total)+(P.pct!=null?" ("+pct(P.pct,true)+")":"")+"</span>";
   h+="</div>";
+  // como el "Extended Hours" de eToro: cuánto se movió tu cartera desde el cierre (o antes de la apertura); ya está en el total
+  if(t.extN)h+='<div class="tiny num" style="margin-top:4px"><span class="muted">Fuera de horario </span><span class="'+cls(t.ext)+'">'+signUsd(t.ext)+" ("+pct(t.ext/(t.total-t.ext)*100,true)+")</span></div>";
   if(t.missing)h+='<div class="banner" style="margin-top:12px">'+t.missing+" posición(es) sin precio, no suman al total. Cargalo a mano en <b>Mover → Actualizar precio</b>.</div>";
   h+='<div class="status" style="margin-top:12px" id="status">'+statusHtml()+"</div></div>";
   h+=stratCard(P);
@@ -1151,7 +1160,7 @@ function vBro(){
     h+='<div class="row tiny" style="margin-top:4px"><span class="muted">'+(t.total?(v/t.total*100).toFixed(1)+"% de tu cartera":"")+'</span><span class="num '+cls(Q.open)+'">Abierto '+signUsd(Q.open)+(opct!=null?" ("+pct(opct,true)+")":"")+"</span></div><div style='margin-top:6px'>";
     mine.forEach(function(p){
       h+='<button class="pos" type="button" data-pos="'+esc(a+"|"+p.s)+'" aria-label="Ver operaciones de '+esc(sym(p.s))+' en '+esc(a)+'"><span class="sym">'+esc(sym(p.s))+'</span><span class="num" style="text-align:right"><b>'+usd(p.val)+'</b></span>'
-        +'<span class="tiny muted num">'+(p.asset.kind==="copy"?"valor al "+esc(fdate(copyLast(p.s)||"")):qtyFmt(p.q)+" u. × "+pxHtml(p))+" · "+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
+        +'<span class="tiny muted num">'+(p.asset.kind==="copy"?"valor al "+esc(fdate(copyLast(p.s)||"")):qtyFmt(p.q)+" u. × "+pxHtml(p))+" · "+CATS[p.asset.kind]+'</span><span class="tiny num" style="text-align:right">'+(p.dayPct!=null?'<span class="'+cls(p.dayPct)+'">hoy '+pct(p.dayPct,true)+"</span> ":"")+(p.extPct!=null?'<span class="'+cls(p.extPct)+'">fuera de hor. '+pct(p.extPct,true)+"</span> ":"")+pnlHtml(p)+"</span></button>";
     });
     h+="</div></div>";
   });
