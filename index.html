@@ -425,7 +425,21 @@ function refreshPrices(){
   }]);
   // acciones / ETF USA
   var us=syms("us");
+  // primero Yahoo por la función de Vercel (api/quotes.js): trae también el precio antes de la apertura y después
+  // del cierre, como eToro; lo que no traiga sale de Finnhub o data912, que solo dan la rueda normal
   if(us.length)jobs.push(["Acciones USA",function(){
+    var got={},sess="";
+    return getJson("/api/quotes?symbols="+encodeURIComponent(us.join(",")),30000).then(function(j){
+      (j&&Array.isArray(j.quotes)?j.quotes:[]).forEach(function(q){if(setPrice(q.s,Number(q.price),Number(q.prev),"Yahoo")){got[q.s]=1;sess=q.session;}});
+    },function(){}).then(function(){
+      var tag=sess==="pre"?" (antes de la apertura)":sess==="post"?" (después del cierre)":"";
+      var rest=us.filter(function(s){return !got[s];});
+      if(!rest.length)return "ok"+tag;
+      var n=us.length-rest.length;
+      return usFallback(rest).then(function(r){return n?"Yahoo "+n+tag+", resto "+r:r;});
+    });
+  }]);
+  function usFallback(us){
     var key=(S.set.finnhub||"").trim();
     if(key){
       return Promise.all(us.map(function(s){return getJson("https://finnhub.io/api/v1/quote?symbol="+encodeURIComponent(s)+"&token="+encodeURIComponent(key)).then(function(j){return setPrice(s,Number(j.c),Number(j.pc),"Finnhub");}).catch(function(){return false;});}))
@@ -435,7 +449,7 @@ function refreshPrices(){
       var rows=l[0].concat(l[1]),n=0;
       us.forEach(function(s){var r=findRow(rows,s);if(r){var px=rowPrice(r);if(setPrice(s,px,rowPrev(r,px),"data912"))n++;}});
       if(!n)throw new Error("cargá una clave de Finnhub en Ajustes");return n<us.length?"parcial "+n+"/"+us.length:"ok";});
-  }]);
+  }
   // CEDEARs
   var ce=syms("cedear");
   if(ce.length)jobs.push(["CEDEARs",function(){
