@@ -960,6 +960,23 @@ function chartCard(){
   // la ganancia suma los dividendos cobrados hasta cada día
   // Rendimiento: TWR acumulado en % desde el primer día del período elegido
   var pts=ser==="gan"?twrSeries(keys):keys.map(function(k){return {d:k,v:S.snaps[k].t};});
+  // el S&P 500 (VOO con dividendos netos) en el mismo período: en Rendimiento, su % desde el primer día;
+  // en Valor, lo que valdría tu plata si cada compra y venta se hubiera hecho en VOO los mismos días
+  var sp=null,all0=Object.keys(S.snaps).sort()[0],bs=all0?benchSeries(all0):null;
+  if(bs&&keys.length>1){
+    var px0=pxOn(bs.px,keys[0]);
+    if(px0>0){
+      if(ser==="gan")sp=keys.map(function(k){var x=pxOn(bs.px,k);return x>0?(x/px0-1)*100:null;});
+      else{
+        var fl=txFlowsByDay(),fd=Object.keys(fl).sort(),u=S.snaps[keys[0]].t/px0;
+        sp=keys.map(function(k,i){
+          if(i)fd.forEach(function(d){if(d>keys[i-1]&&d<=k){var x=pxOn(bs.px,d);if(x>0)u+=fl[d]/x;}});
+          var x=pxOn(bs.px,k);return x>0?u*x:null;
+        });
+      }
+      if(sp.some(function(v){return v==null;}))sp=null;
+    }
+  }
   var h='<div class="card"><div class="row"><h2>Evolución diaria</h2><div class="chips">';
   [["7","7 d"],["30","30 d"],["all","Todo"]].forEach(function(o){h+='<button class="chip" type="button" data-range="'+o[0]+'" aria-pressed="'+(r===o[0])+'">'+o[1]+"</button>";});
   h+='</div></div><div class="chips" style="margin-top:10px">';
@@ -970,6 +987,7 @@ function chartCard(){
   }else{
     var W=320,H=140,pl=6,pr=6,pt=10,pb=18,min=Infinity,max=-Infinity;
     pts.forEach(function(p){if(p.v<min)min=p.v;if(p.v>max)max=p.v;});
+    if(sp)sp.forEach(function(v){if(v<min)min=v;if(v>max)max=v;});
     if(max===min){max+=1;min-=1;}
     var padv=(max-min)*0.08;min-=padv;max+=padv;
     function X(i){return pl+(W-pl-pr)*i/(pts.length-1);}
@@ -980,6 +998,7 @@ function chartCard(){
     h+='<svg viewBox="0 0 '+W+" "+H+'" width="100%" role="img" aria-label="Evolución del portfolio" style="margin-top:8px;display:block">';
     h+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+(H-pb)+'" y2="'+(H-pb)+'" stroke="var(--line)"/>';
     h+='<path d="'+area+'" fill="'+col+'" opacity=".10"/><path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2" stroke-linejoin="round"/>';
+    if(sp)h+='<path d="'+sp.map(function(v,i){return (i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1);}).join(" ")+'" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" stroke-linejoin="round"/>';
     h+='<circle cx="'+X(pts.length-1).toFixed(1)+'" cy="'+Y(last).toFixed(1)+'" r="3.5" fill="'+col+'"/>';
     h+='<text x="'+pl+'" y="'+(H-4)+'">'+esc(pts[0].d.slice(5))+'</text><text x="'+(W-pr)+'" y="'+(H-4)+'" text-anchor="end">'+esc(pts[pts.length-1].d.slice(5))+"</text>";
     // arriba a la izquierda: el máximo del período (la escala), no el resultado de hoy
@@ -987,9 +1006,13 @@ function chartCard(){
     var ch=last-first;
     if(ser==="gan"){
       h+='<div class="row small" style="margin-top:6px"><span class="muted">TWR desde '+fdate(pts[0].d)+'</span><span class="'+cls(ch)+' num"><b>'+pct(ch,true)+"</b></span></div>";
-      h+='<p class="muted tiny" style="margin:6px 0 0">TWR (rendimiento ponderado en el tiempo): cuánto rindió tu cartera, sin contar la plata que pusiste o sacaste. El “máx” de arriba es el punto más alto del período.</p>';
     }
     else h+='<div class="row small" style="margin-top:6px"><span class="muted">Desde '+fdate(pts[0].d)+'</span><span class="'+cls(ch)+' num">'+usd(ch)+" ("+(Math.abs(first)>0?pct(ch/Math.abs(first)*100,true):"—")+")</span></div>";
+    if(sp){
+      var sl=sp[sp.length-1];
+      h+='<div class="row small" style="margin-top:2px"><span class="muted"><svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3"/></svg> '+(ser==="gan"?"S&amp;P 500 en el mismo período":"La misma plata en el S&amp;P 500")+'</span><span class="num '+cls(ser==="gan"?sl:sl-first)+'">'+(ser==="gan"?pct(sl,true):usd(sl)+" ("+(sl>=last?"+":"−")+usd(Math.abs(sl-last),0)+" vs. tu cartera)")+"</span></div>";
+    }else if(!(S.set.twelvedata||"").trim())h+='<p class="muted tiny" style="margin:6px 0 0">Para comparar con el S&amp;P 500 en el gráfico, cargá tu clave de Twelve Data en Ajustes.</p>';
+    if(ser==="gan")h+='<p class="muted tiny" style="margin:6px 0 0">TWR (rendimiento ponderado en el tiempo): cuánto rindió tu cartera, sin contar la plata que pusiste o sacaste. El “máx” de arriba es el punto más alto del período.</p>';
     if(ser==="val"&&S.flows.length===0)h+='<p class="muted tiny" style="margin:8px 0 0">Ojo: el valor sube también cuando ponés plata nueva. Registrá tus aportes en Mover para ver la ganancia real.</p>';
   }
   return h+"</div>";
