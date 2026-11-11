@@ -152,7 +152,7 @@ var OPS={buy:"Compra",sell:"Venta",closed:"Posición cerrada (compra + venta)",s
 var TABS=[["res","Resumen"],["bro","Cartera"],["mov","Mover"],["sta","Rendimiento"],["ia","Análisis"],["aju","Ajustes"]];
 
 var memOnly=false, tab="res", msg="", prefill=null, detail=null, closing=null, editing=null, estView=false, confirmKey=null, refreshing=false, lastRefresh=null, srcStatus={};
-var cloud={ready:false,user:null,sync:"",bad:false,msg:""};
+var cloud={ready:false,user:null,sync:"",bad:false,msg:"",pend:false,note:""};
 var opened=false, gateMode="load", gateText="Cargando sesión…";
 
 function blank(){return {v:1,accounts:["eToro","Hapi","Kraken","IOL","Lemon"],tx:[],flows:[],assets:{},snaps:{},set:{finnhub:"",twelvedata:"",mep:null,mepManual:false,divTax:0.3},ui:{range:"30",series:"val"},hist:null,seq:1};}
@@ -472,10 +472,19 @@ function refreshPrices(){
 }
 function paintStatus(){var el=document.getElementById("status");if(el)el.innerHTML=statusHtml();var b=document.getElementById("refresh");if(b){b.disabled=refreshing;b.textContent=refreshing?"Actualizando…":"Actualizar precios";}}
 // si todo anduvo, solo la hora; si algo falló, un cartel que dice qué (y que quedan los últimos precios guardados)
+// ¿llegó a la nube lo que cargaste? (solo con sesión iniciada)
+function cloudLine(){
+  if(!cloud.user)return "";
+  if(cloud.bad)return '<span class="down">⚠ No se subió a la nube ('+esc(cloud.sync)+'). Quedó en este dispositivo y se reintenta solo.</span>';
+  if(cloud.pend)return '<span class="muted">Subiendo a la nube…</span>';
+  return '<span class="up">✓ Guardado en la nube</span>';
+}
 function statusHtml(){
   var bad=Object.keys(srcStatus).filter(function(n){return !srcStatus[n].ok;});
   var h=bad.length?'<div class="banner" style="margin:0 0 8px;width:100%">No se pudo actualizar: '+bad.map(function(n){return "<b>"+esc(n)+"</b> ("+esc(srcStatus[n].t)+")";}).join("; ")+". Se muestran los últimos precios guardados.</div>":"";
-  return h+'<span>'+(refreshing?"Actualizando…":lastRefresh?"Actualizado "+ago(lastRefresh):"Sin actualizar todavía")+"</span>";
+  if(cloud.note)h+='<div class="banner" style="margin:0 0 8px;width:100%">'+esc(cloud.note)+' Revisá Mover → Últimos movimientos. <button class="btn sm" type="button" data-cnote="1">Entendido</button></div>';
+  if(cloud.bad&&cloud.user)h+='<div class="banner" style="margin:0 0 8px;width:100%">'+cloudLine()+"</div>";
+  return h+'<span>'+(refreshing?"Actualizando…":lastRefresh?"Actualizado "+ago(lastRefresh):"Sin actualizar todavía")+"</span>"+(cloud.user&&!cloud.bad?"<span>· "+cloudLine()+"</span>":"");
 }
 
 /* ---------- historial hacia atrás ---------- */
@@ -1290,7 +1299,7 @@ function vMov(){
   h+='<div class="field"><label for="f-d" id="l-d">Fecha</label><input id="f-d" type="date" value="'+today()+'"></div>';
   h+='<div class="grid2" id="w-sell" hidden><div class="field"><label for="f-p2">Precio de venta por unidad</label><input id="f-p2" inputmode="decimal" placeholder="Ej: 180"></div>';
   h+='<div class="field"><label for="f-d2">Fecha de venta</label><input id="f-d2" type="date" value="'+today()+'"></div></div>';
-  h+='<div class="msg" id="f-msg" role="status">'+esc(msg)+'</div><button class="btn" type="submit">Guardar movimiento</button></form></div>';
+  h+='<div class="msg" id="f-msg" role="status">'+esc(msg)+'</div>'+(msg?'<div class="tiny" id="f-cloud" role="status">'+cloudLine()+"</div>":"")+'<button class="btn" type="submit">Guardar movimiento</button></form></div>';
   h+='<div class="card"><h2>Últimos movimientos</h2><div id="hist" style="margin-top:6px">'+histHtml()+"</div></div>";
   return h;
 }
@@ -1743,6 +1752,7 @@ document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
   if(el.dataset.tab){tab=el.dataset.tab;tabDefaults();msg="";confirmKey=null;detail=null;closing=null;editing=null;estView=false;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.go){tab=el.dataset.go;render();return;}
+  if(el.dataset.cnote){cloud.note="";paintStatus();return;}
   if(el.dataset.qmode){qMode=el.dataset.qmode;syncForm();var fq=document.getElementById("f-q");if(fq)fq.focus();return;}
   if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
   if(el.dataset.series){S.ui.series=el.dataset.series;save(true);render();return;}
@@ -1956,6 +1966,26 @@ window.App={
     if(!opened)return;
     if("user" in c||"ready" in c){if(tab==="aju")render();return;}
     var e=document.getElementById("c-sync");if(e){e.textContent=cloud.sync;e.className="msg "+(cloud.bad?"down":"muted");}
+    paintStatus();var f=document.getElementById("f-cloud");if(f)f.innerHTML=cloudLine();
+  },
+  // junta los movimientos de otro dispositivo que no estén acá (ver el módulo de Firebase); devuelve cuántos sumó
+  merge:function(o){
+    if(!o||!Array.isArray(o.tx))return 0;
+    function sig(t){return [t.d,t.a,t.s,t.t,t.q,t.p,t.u].join("|");}
+    function fsig(f){return [f.d,f.a,f.amt].join("|");}
+    var have={},ids={},n=0;S.tx.forEach(function(t){have[sig(t)]=1;ids[t.id]=1;});
+    o.tx.forEach(function(t){
+      if(have[sig(t)])return;
+      var c=JSON.parse(JSON.stringify(t));if(ids[c.id]||c.id==null)c.id=nextId();ids[c.id]=1;
+      if(c.lot!=null&&!S.tx.some(function(x){return x.id===c.lot;}))delete c.lot;
+      S.tx.push(c);have[sig(c)]=1;n++;
+      if(!S.assets[c.s]&&o.assets&&o.assets[c.s])S.assets[c.s]=o.assets[c.s];
+    });
+    var fh={};S.flows.forEach(function(f){fh[fsig(f)]=1;});
+    (o.flows||[]).forEach(function(f){if(fh[fsig(f)])return;var c=JSON.parse(JSON.stringify(f));c.id=nextId();S.flows.push(c);fh[fsig(c)]=1;n++;});
+    Object.keys(o.assets||{}).forEach(function(k){var a=o.assets[k];if(S.assets[k]&&a.kind==="copy"&&a.vals){S.assets[k].vals=S.assets[k].vals||{};for(var d in a.vals)if(S.assets[k].vals[d]==null)S.assets[k].vals[d]=a.vals[d];}});
+    if(n){S.seq=Math.max(S.seq,(o.seq||0))+1;save(true);if(opened)render();}
+    return n;
   }
 };
 
@@ -1994,13 +2024,15 @@ const firebaseConfig={
   appId:"1:1058256759812:web:efa654702938cbe0c81951"
 };
 const PEND="mi-portfolio-pend"; // uid con cambios del usuario que todavía no llegaron a la nube
+const PENDTS="mi-portfolio-pend-ts"; // cuándo empezaron esos cambios sin subir (para detectar si otro dispositivo guardó después)
 const App=window.App;
 const fbApp=initializeApp(firebaseConfig),auth=getAuth(fbApp),db=getFirestore(fbApp);
 let uid=null,ref=null,unsub=null,ready=false,dirty=false,timer=null,last=null,inflight=Promise.resolve(true);
 
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}}
-function sync(t,bad){App.cloud({sync:t,bad:!!bad});}
+// estado para la pantalla: el texto, si hubo error y si quedan cambios de este dispositivo sin llegar a la nube
+function sync(t,bad){App.cloud({sync:t,bad:!!bad,pend:!!uid&&(dirty||lsGet(PEND)===uid)});}
 function errText(e){
   const c=(e&&e.code)||"";
   if(c==="auth/invalid-credential"||c==="auth/wrong-password"||c==="auth/user-not-found"||c==="auth/invalid-email")return "Email o contraseña incorrectos.";
@@ -2019,19 +2051,27 @@ function flush(){
   last=txt;sync("Guardando…");
   const myUid=uid;
   inflight=setDoc(ref,{data:txt,upd:Date.now()}).then(()=>{
-    if(!dirty&&lsGet(PEND)===myUid)lsSet(PEND,null);
+    if(!dirty&&lsGet(PEND)===myUid){lsSet(PEND,null);lsSet(PENDTS,null);}
     if(!dirty)sync("Guardado en la nube");
     return true;
-  },e=>{dirty=true;last=null;sync(errText(e),true);return false;});
+  },e=>{
+    // queda en este dispositivo y se reintenta solo (también al volver internet o al volver a abrir la app)
+    dirty=true;last=null;sync(errText(e),true);
+    clearTimeout(timer);timer=setTimeout(flush,15000);
+    return false;
+  });
   return inflight;
 }
 
 window.Cloud={
   push(auto){
     if(!uid)return;
-    if(!auto)lsSet(PEND,uid);
+    if(!auto){if(lsGet(PEND)!==uid)lsSet(PENDTS,String(Date.now()));lsSet(PEND,uid);}
     if(!ready)return;
-    dirty=true;clearTimeout(timer);timer=setTimeout(flush,1500);
+    // lo que cargás se sube al instante: si esperara y cerrás la app enseguida, el celular la congela antes de subirlo.
+    // Lo automático (precios, fotos del día) espera un poco para juntar varios cambios en una sola subida
+    dirty=true;clearTimeout(timer);timer=setTimeout(flush,auto?1500:0);
+    if(!auto)sync("Subiendo a la nube…");
   },
   signIn(email,pw){
     if(!email||!pw){App.cloud({msg:"Completá email y contraseña.",bad:true});return;}
@@ -2049,7 +2089,11 @@ window.Cloud={
     sendPasswordResetEmail(auth,email).then(()=>App.cloud({msg:"Te mandamos un mail para cambiar la contraseña.",bad:false}),e=>App.cloud({msg:errText(e),bad:true}));
   }
 };
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flush();});
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="hidden")flush();
+  else if(ready&&lsGet(PEND)===uid){dirty=true;flush();} // al volver a la app, lo que haya quedado sin subir
+});
+window.addEventListener("online",()=>{if(ready&&(dirty||lsGet(PEND)===uid)){dirty=true;flush();}});
 
 onAuthStateChanged(auth,user=>{
   if(unsub){unsub();unsub=null;}
@@ -2064,6 +2108,15 @@ onAuthStateChanged(auth,user=>{
       if(snap.metadata.fromCache)return; // esperar la respuesta real del servidor
       ready=true;
       const remote=snap.exists()?snap.get("data"):null;
+      if(remote!=null&&lsGet(PEND)===uid){
+        // cambios de este dispositivo sin subir: si otro dispositivo guardó después de que empezaron, se juntan los
+        // movimientos de los dos (antes los de acá pisaban a los otros); si no, los de acá van tal cual
+        const since=Number(lsGet(PENDTS)||0),upd=Number(snap.get("upd")||0);
+        if(remote!==JSON.stringify(App.data())&&(!since||upd>since)){
+          const n=App.merge(JSON.parse(remote));
+          if(n)App.cloud({note:"Juntamos "+n+" movimiento(s) cargados en otro dispositivo con los de este."});
+        }
+      }
       if(remote==null||lsGet(PEND)===uid){dirty=true;flush();App.open();return;} // primera vez, o cambios locales sin subir
       last=remote;
       if(remote!==JSON.stringify(App.data()))App.replace(JSON.parse(remote),true);
