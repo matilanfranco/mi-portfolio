@@ -1300,8 +1300,133 @@ function vMov(){
   h+='<div class="grid2" id="w-sell" hidden><div class="field"><label for="f-p2">Precio de venta por unidad</label><input id="f-p2" inputmode="decimal" placeholder="Ej: 180"></div>';
   h+='<div class="field"><label for="f-d2">Fecha de venta</label><input id="f-d2" type="date" value="'+today()+'"></div></div>';
   h+='<div class="msg" id="f-msg" role="status">'+esc(msg)+'</div>'+(msg?'<div class="tiny" id="f-cloud" role="status">'+cloudLine()+"</div>":"")+'<button class="btn" type="submit">Guardar movimiento</button></form></div>';
+  h+=impHtml();
   h+='<div class="card"><h2>Últimos movimientos</h2><div id="hist" style="margin-top:6px">'+histHtml()+"</div></div>";
   return h;
+}
+/* ---------- importar operaciones desde texto (CSV) ----------
+   Claude lee tus capturas y arma el CSV con las instrucciones de abajo; la app lo compara con lo cargado:
+   lo nuevo se agrega, lo parecido (misma operación con pequeñas diferencias) se corrige con el dato de la captura,
+   y lo dudoso queda para que elijas. Nunca borra nada. */
+var imp={text:"",plan:null,msg:"",bad:false};
+var IMP_KINDS={accion:"us",acciones:"us",etf:"us",stock:"us",cripto:"crypto",crypto:"crypto",cedear:"cedear"};
+function impInstructions(){
+  return "Leé mis capturas de operaciones y pasalas a CSV para importarlas en mi app. Respondé SOLO con el CSV dentro de un bloque de código, sin comentarios.\n\n"
+    +"Primera línea (encabezado), exactamente:\nfecha,broker,operacion,simbolo,tipo,unidades,precio,monto\n\n"
+    +"Una línea por cada compra o venta:\n"
+    +"- fecha: AAAA-MM-DD (la fecha de la operación).\n"
+    +"- broker: uno de "+S.accounts.join(", ")+" (escrito igual).\n"
+    +"- operacion: compra o venta.\n"
+    +"- simbolo: el ticker de EE.UU. (VOO, AAPL, BRK.B) o la cripto (BTC, ETH). Para CEDEARs, el ticker sin .BA.\n"
+    +"- tipo: etf, accion, cripto o cedear.\n"
+    +"- unidades: cantidad comprada o vendida.\n"
+    +"- precio: precio por unidad (en eToro, el de apertura de la operación). En USD; para CEDEARs, en pesos.\n"
+    +"- monto: lo invertido en la compra (USD; pesos para CEDEARs). En ventas puede ir vacío.\n\n"
+    +"Reglas: números con punto decimal y sin separador de miles (1234.56). Si un dato no se ve en la captura, dejalo vacío (pero siempre precio y, al menos, unidades o monto). No inventes datos ni incluyas copy trading, depósitos, dividendos ni comisiones. No repitas operaciones que aparezcan en dos capturas.";
+}
+function impDate(v){
+  v=String(v||"").trim();var m,d=null;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(v))d=v;
+  else if((m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)))d=m[3]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[1]).slice(-2);
+  // que exista de verdad (sin 13/2026 ni 31/02)
+  var t=d?new Date(d+"T12:00:00Z"):null;
+  return t&&!isNaN(t)&&t.toISOString().slice(0,10)===d?d:null;
+}
+// texto → filas normalizadas {line,d,a,s,kind,t,q,p,u} y errores por línea
+function impParse(text){
+  // cada línea con su número en el texto pegado, para que los errores se encuentren fácil
+  var lines=[],nums=[];String(text||"").split(/\r?\n/).forEach(function(l,i){l=l.trim();if(l&&!/^```/.test(l)){lines.push(l);nums.push(i+1);}});
+  var rows=[],errs=[];if(!lines.length)return {rows:rows,errs:["El cuadro está vacío."]};
+  var head=lines[0],sep=head.indexOf("\t")>-1?"\t":(head.split(";").length>head.split(",").length?";":",");
+  var cols=head.toLowerCase().split(sep).map(function(c){return c.trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"");});
+  var need=["fecha","broker","operacion","simbolo","tipo","unidades","precio","monto"],ix={};
+  need.forEach(function(c){ix[c]=cols.indexOf(c);});
+  var start=1;if(ix.fecha<0){need.forEach(function(c,i){ix[c]=i;});start=0;} // sin encabezado: el orden de las instrucciones
+  for(var i=start;i<lines.length;i++){
+    var f=lines[i].split(sep).map(function(x){return x.trim().replace(/^"|"$/g,"");}),n=nums[i];
+    function g(c){return ix[c]>-1?(f[ix[c]]||""):"";}
+    var d=impDate(g("fecha")),acc=S.accounts.filter(function(x){return x.toLowerCase()===g("broker").toLowerCase();})[0];
+    var op=g("operacion").toLowerCase(),t=op==="compra"||op==="buy"?"buy":op==="venta"||op==="sell"?"sell":null;
+    var kind=IMP_KINDS[g("tipo").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")];
+    var s=g("simbolo").toUpperCase().replace(/\s+/g,"").replace(/\.BA$/,"");
+    var q=parseNum(g("unidades")),pr=parseNum(g("precio")),u=parseNum(g("monto"));
+    var why=!d?"fecha inválida ("+g("fecha")+")":!acc?"broker desconocido ("+g("broker")+")":!t?"operación inválida ("+g("operacion")+")":!s?"falta el símbolo":!kind?"tipo inválido ("+g("tipo")+")":!(pr>0)?"falta el precio":!(q>0)&&!(u>0)?"faltan unidades y monto":d>today()?"fecha futura":null;
+    if(why){errs.push("Línea "+n+": "+why+".");continue;}
+    if(!(q>0))q=unitsOf(u,pr);
+    if(!(u>0))u=t==="buy"?snapAmt(q*pr):null;
+    rows.push({line:n,d:d,a:acc,s:kind==="cedear"?cedKey(s):s,kind:kind,t:t,q:q,p:pr,u:u});
+  }
+  return {rows:rows,errs:errs};
+}
+// cada fila contra lo cargado: nueva, actualizar (misma operación con diferencias chicas), igual o dudosa
+function impMatch(rows){
+  var used={},out=[];
+  rows.forEach(function(r){
+    var ex=S.assets[r.s];
+    if(ex&&ex.kind!==r.kind&&S.tx.some(function(x){return x.s===r.s;})){out.push({r:r,st:"err",why:sym(r.s)+" ya está cargado como "+CATS[ex.kind]});return;}
+    function size(x){return r.t==="buy"&&x.u>0&&r.u>0?Math.abs(x.u-r.u)/Math.max(x.u,r.u):Math.abs(x.q-r.q)/Math.max(x.q,r.q);}
+    var c=S.tx.filter(function(x){return !used[x.id]&&x.a===r.a&&x.s===r.s&&x.t===r.t&&Math.abs(dayDiff(x.d,r.d))<=2;});
+    var good=c.filter(function(x){return size(x)<=0.03;}).sort(function(x,y){return Math.abs(dayDiff(x.d,r.d))-Math.abs(dayDiff(y.d,r.d))||size(x)-size(y);});
+    if(good.length){
+      var x=good[0];used[x.id]=1;
+      var same=x.d===r.d&&Math.abs(x.q-r.q)<1e-8&&x.p!=null&&Math.abs(x.p-r.p)<1e-8&&(r.t!=="buy"||Math.abs((x.u||0)-(r.u||0))<0.005)&&!x.pe;
+      out.push({r:r,st:same?"same":"upd",tx:x,on:!same});return;
+    }
+    var near=c.filter(function(x){return size(x)<=0.25;});
+    if(near.length){used[near[0].id]=1;out.push({r:r,st:"dud",tx:near[0],on:false,act:"",why:"hay una "+(r.t==="buy"?"compra":"venta")+" del "+fdate(near[0].d)+" de "+qtyFmt(near[0].q)+" u. (tamaño distinto)"});return;}
+    out.push({r:r,st:"new",on:true,odd:ex&&pxOdd(ex,r.p)});
+  });
+  return out;
+}
+function impRowTxt(r){
+  var cur=r.kind==="cedear"?ars:function(x){return usd(x,2);};
+  return fdate(r.d)+" · "+r.a+" · "+(r.t==="buy"?"compra":"venta")+" "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" a "+cur(r.p)+(r.u>0&&r.t==="buy"?" ("+cur(r.u)+")":"");
+}
+function impHtml(){
+  var h='<div class="card"><h2>Importar operaciones</h2><p class="small muted" style="margin:6px 0 10px">Mandale a Claude tus capturas de operaciones con estas instrucciones, y pegá acá el CSV que te devuelva. Vas a ver qué se agrega y qué se corrige antes de aplicar.</p>';
+  h+='<div class="lotbtns"><button class="btn ghost" id="imp-copy" type="button">Copiar instrucciones para Claude</button></div>';
+  h+='<textarea id="imp-text" spellcheck="false" aria-label="CSV de operaciones" placeholder="fecha,broker,operacion,simbolo,tipo,unidades,precio,monto" style="margin-top:10px;min-height:120px">'+esc(imp.text)+"</textarea>";
+  h+='<div class="lotbtns" style="margin-top:10px"><button class="btn" id="imp-check" type="button">Revisar</button>'+(imp.plan||imp.text?'<button class="btn ghost" id="imp-clear" type="button">Limpiar</button>':"")+"</div>";
+  h+='<div class="msg'+(imp.msg?(imp.bad?" down":" up"):"")+'" id="imp-msg" role="status">'+esc(imp.msg)+"</div>";
+  var P=imp.plan;
+  if(P){
+    var groups=[["new","Nuevas: se agregan"],["upd","Parecidas: se corrigen con el dato de la captura"],["dud","Dudosas: elegí qué hacer"],["same","Iguales: ya están cargadas"],["err","No se pueden importar"]];
+    groups.forEach(function(gr){
+      var it=P.items.map(function(x,i){x.i=i;return x;}).filter(function(x){return x.st===gr[0];});
+      if(!it.length)return;
+      h+='<p class="small" style="margin:14px 0 4px"><b>'+gr[1]+" ("+it.length+")</b></p>";
+      it.forEach(function(x){
+        var box=x.st==="new"||x.st==="upd";
+        h+='<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">'+(box?'<input type="checkbox" data-impchk="'+x.i+'"'+(x.on?" checked":"")+' style="width:18px;min-height:18px;margin-top:2px">':"")+"<span>"+esc(impRowTxt(x.r));
+        if(x.st==="upd")h+='<br><span class="tiny muted">antes: '+esc(impRowTxt({d:x.tx.d,a:x.tx.a,s:x.tx.s,kind:x.r.kind,t:x.tx.t,q:x.tx.q,p:x.tx.p||0,u:x.tx.u}))+(x.tx.pe?" (precio estimado)":"")+"</span>";
+        if(x.why)h+='<br><span class="tiny muted">'+esc(x.why)+"</span>";
+        if(x.st==="dud")h+='<br><select data-impsel="'+x.i+'" aria-label="Qué hacer" style="margin-top:6px;min-height:36px;padding:4px 8px;font-size:14px"><option value="">No tocar</option><option value="upd"'+(x.act==="upd"?" selected":"")+'>Corregir la que ya está</option><option value="new"'+(x.act==="new"?" selected":"")+">Agregar como nueva</option></select>";
+        if(x.odd)h+='<br><span class="tiny down">⚠ el precio está muy lejos del actual: revisalo</span>';
+        h+="</span></label>";
+      });
+    });
+    if(P.errs.length)h+='<p class="small down" style="margin:14px 0 4px"><b>Líneas con errores ('+P.errs.length+")</b></p>"+P.errs.map(function(e){return '<p class="tiny down" style="margin:2px 0">'+esc(e)+"</p>";}).join("");
+    var k=P.items.filter(function(x){return x.on;}).length;
+    h+='<div class="lotbtns" style="margin-top:12px"><button class="btn" id="imp-apply" type="button"'+(k?"":" disabled")+">Aplicar ("+k+")</button></div>";
+  }
+  return h+"</div>";
+}
+function impApply(){
+  var P=imp.plan;if(!P)return;
+  var bk=JSON.stringify({tx:S.tx,assets:S.assets,seq:S.seq}),na=0,nu=0,newSyms=[];
+  P.items.forEach(function(x){
+    if(!x.on)return;var r=x.r;
+    if(!S.assets[r.s]){S.assets[r.s]={kind:r.kind,ccy:r.kind==="cedear"?"ARS":"USD",price:null,prev:null,ts:null,src:null};newSyms.push(r.s);}
+    if(x.st==="upd"||(x.st==="dud"&&x.act==="upd")){var t=x.tx;t.d=r.d;t.q=r.q;t.p=r.p;if(r.t==="buy"&&r.u>0)t.u=r.u;delete t.pe;nu++;}
+    else{var n={id:nextId(),d:r.d,a:r.a,s:r.s,t:r.t,q:r.q,p:r.p};if(r.t==="buy")n.u=r.u;S.tx.push(n);na++;}
+  });
+  if(negPos()){
+    var o=JSON.parse(bk);S.tx=o.tx;S.assets=o.assets;S.seq=o.seq;
+    imp.msg="No se aplicó nada: alguna venta queda sin unidades suficientes en esa fecha. Revisá que estén las compras anteriores.";imp.bad=true;render();return;
+  }
+  imp={text:"",plan:null,msg:"Listo: "+na+" agregada(s) y "+nu+" corregida(s).",bad:false};
+  save();snapshot();render();
+  if(newSyms.length)refreshPrices();
 }
 function describeTx(t){
   if(t.kind==="flow")return (t.amt>0?"Aporte ":"Retiro ")+usd(Math.abs(t.amt),0)+" · "+esc(t.a||"");
@@ -1752,6 +1877,20 @@ document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
   if(el.dataset.tab){tab=el.dataset.tab;tabDefaults();msg="";confirmKey=null;detail=null;closing=null;editing=null;estView=false;if(tab!=="mov")prefill=null;render();window.scrollTo(0,0);return;}
   if(el.dataset.go){tab=el.dataset.go;render();return;}
+  if(el.id==="imp-copy"){
+    var it=impInstructions(),okc=function(){el.textContent="Copiado ✓";},man=function(){imp.text=it;render();say("imp-msg","No se pudo copiar solo: las instrucciones quedaron en el cuadro, copialas de ahí.",true);};
+    try{navigator.clipboard.writeText(it).then(okc,man);}catch(x){man();}
+    return;
+  }
+  if(el.id==="imp-check"){
+    imp.text=val("imp-text");var pr=impParse(imp.text);
+    imp.plan={items:impMatch(pr.rows),errs:pr.errs};
+    imp.msg=pr.rows.length?"":(pr.errs[0]||"No encontré operaciones.");imp.bad=!pr.rows.length;
+    if(!pr.rows.length)imp.plan=pr.errs.length>1?{items:[],errs:pr.errs}:null;
+    render();return;
+  }
+  if(el.id==="imp-clear"){imp={text:"",plan:null,msg:"",bad:false};render();return;}
+  if(el.id==="imp-apply"){impApply();return;}
   if(el.dataset.cnote){cloud.note="";paintStatus();return;}
   if(el.dataset.qmode){qMode=el.dataset.qmode;syncForm();var fq=document.getElementById("f-q");if(fq)fq.focus();return;}
   if(el.dataset.range){S.ui.range=el.dataset.range;save(true);render();return;}
@@ -1921,6 +2060,7 @@ document.addEventListener("input",function(e){
   if(tab==="mov"&&(e.target.id==="f-s"))syncForm();
   if(tab==="mov"&&(e.target.id==="f-q"||e.target.id==="f-p"))syncUnits();
   if(e.target.id==="ai-monto")S.ui.aiMonto=e.target.value; // que no se pierda al tocar un broker
+  if(e.target.id==="imp-text")imp.text=e.target.value;
   if(e.target.id==="e-u"||e.target.id==="e-p")syncEditUnits();
   if(e.target.id==="c-pct"&&closing&&detail){
     var pc=parseNum(e.target.value),lo=openLot();
@@ -1928,7 +2068,14 @@ document.addEventListener("input",function(e){
     if(lo)document.getElementById("c-info").innerHTML=closeInfo(lo.q,detail.s,pc);
   }
 });
-document.addEventListener("change",function(e){if(e.target.id==="twr-year"){S.ui.twrYear=e.target.value;save(true);render();return;}if(tab==="mov"&&(e.target.id==="f-op"||e.target.id==="f-k"||e.target.id==="f-ct")){if(e.target.id==="f-k")qMode=null;syncForm();}});
+document.addEventListener("change",function(e){
+  if(e.target.dataset&&(e.target.dataset.impchk||e.target.dataset.impsel)&&imp.plan){
+    if(e.target.dataset.impsel){var it=imp.plan.items[Number(e.target.dataset.impsel)];it.act=e.target.value;it.on=!!it.act;}
+    else imp.plan.items[Number(e.target.dataset.impchk)].on=e.target.checked;
+    var k=imp.plan.items.filter(function(x){return x.on;}).length,b=document.getElementById("imp-apply");
+    if(b){b.textContent="Aplicar ("+k+")";b.disabled=!k;}return;
+  }
+  if(e.target.id==="twr-year"){S.ui.twrYear=e.target.value;save(true);render();return;}if(tab==="mov"&&(e.target.id==="f-op"||e.target.id==="f-k"||e.target.id==="f-ct")){if(e.target.id==="f-k")qMode=null;syncForm();}});
 
 /* ---------- puente con Firebase (script de abajo) ---------- */
 function typing(){var a=document.activeElement;return !!a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);}
