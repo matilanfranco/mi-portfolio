@@ -1311,17 +1311,18 @@ function vMov(){
 var imp={text:"",plan:null,msg:"",bad:false};
 var IMP_KINDS={accion:"us",acciones:"us",etf:"us",stock:"us",cripto:"crypto",crypto:"crypto",cedear:"cedear"};
 function impInstructions(){
-  return "Leé mis capturas de operaciones y pasalas a CSV para importarlas en mi app. Respondé SOLO con el CSV dentro de un bloque de código, sin comentarios.\n\n"
-    +"Primera línea (encabezado), exactamente:\nfecha,broker,operacion,simbolo,tipo,unidades,precio,monto\n\n"
-    +"Una línea por cada compra o venta:\n"
-    +"- fecha: AAAA-MM-DD (la fecha de la operación).\n"
+  return "Leé mis capturas de operaciones o de posiciones cerradas y pasalas a CSV para importarlas en mi app. Respondé SOLO con el CSV dentro de un bloque de código, sin comentarios.\n\n"
+    +"Primera línea (encabezado), exactamente:\nfecha,broker,operacion,simbolo,tipo,unidades,precio,monto,fecha_cierre,precio_cierre\n\n"
+    +"Una línea por cada compra, venta o posición cerrada:\n"
+    +"- fecha: AAAA-MM-DD (la fecha de la operación; en una posición cerrada, la de apertura).\n"
     +"- broker: uno de "+S.accounts.join(", ")+" (escrito igual).\n"
-    +"- operacion: compra o venta.\n"
+    +"- operacion: compra, venta o cierre (cierre = una posición cerrada completa, como las del historial de eToro).\n"
     +"- simbolo: el ticker de EE.UU. (VOO, AAPL, BRK.B) o la cripto (BTC, ETH). Para CEDEARs, el ticker sin .BA.\n"
     +"- tipo: etf, accion, cripto o cedear.\n"
     +"- unidades: cantidad comprada o vendida.\n"
-    +"- precio: precio por unidad (en eToro, el de apertura de la operación). En USD; para CEDEARs, en pesos.\n"
-    +"- monto: lo invertido en la compra (USD; pesos para CEDEARs). En ventas puede ir vacío.\n\n"
+    +"- precio: precio por unidad (en eToro, el de apertura). En USD; para CEDEARs, en pesos.\n"
+    +"- monto: lo invertido en la compra (USD; pesos para CEDEARs). En ventas puede ir vacío.\n"
+    +"- fecha_cierre y precio_cierre: solo para cierre (fecha AAAA-MM-DD y precio por unidad al cerrar); en compras y ventas, vacíos.\n\n"
     +"Reglas: números con punto decimal y sin separador de miles (1234.56). Si un dato no se ve en la captura, dejalo vacío (pero siempre precio y, al menos, unidades o monto). No inventes datos ni incluyas copy trading, depósitos, dividendos ni comisiones. No repitas operaciones que aparezcan en dos capturas.";
 }
 function impDate(v){
@@ -1339,22 +1340,23 @@ function impParse(text){
   var rows=[],errs=[];if(!lines.length)return {rows:rows,errs:["El cuadro está vacío."]};
   var head=lines[0],sep=head.indexOf("\t")>-1?"\t":(head.split(";").length>head.split(",").length?";":",");
   var cols=head.toLowerCase().split(sep).map(function(c){return c.trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"");});
-  var need=["fecha","broker","operacion","simbolo","tipo","unidades","precio","monto"],ix={};
+  var need=["fecha","broker","operacion","simbolo","tipo","unidades","precio","monto","fecha_cierre","precio_cierre"],ix={};
   need.forEach(function(c){ix[c]=cols.indexOf(c);});
   var start=1;if(ix.fecha<0){need.forEach(function(c,i){ix[c]=i;});start=0;} // sin encabezado: el orden de las instrucciones
   for(var i=start;i<lines.length;i++){
     var f=lines[i].split(sep).map(function(x){return x.trim().replace(/^"|"$/g,"");}),n=nums[i];
     function g(c){return ix[c]>-1?(f[ix[c]]||""):"";}
     var d=impDate(g("fecha")),acc=S.accounts.filter(function(x){return x.toLowerCase()===g("broker").toLowerCase();})[0];
-    var op=g("operacion").toLowerCase(),t=op==="compra"||op==="buy"?"buy":op==="venta"||op==="sell"?"sell":null;
+    var op=g("operacion").toLowerCase(),t=op==="compra"||op==="buy"?"buy":op==="venta"||op==="sell"?"sell":op==="cierre"||op==="cerrada"||op==="close"?"close":null;
+    var d2=t==="close"?impDate(g("fecha_cierre")):null,p2=t==="close"?parseNum(g("precio_cierre")):null;
     var kind=IMP_KINDS[g("tipo").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")];
     var s=g("simbolo").toUpperCase().replace(/\s+/g,"").replace(/\.BA$/,"");
     var q=parseNum(g("unidades")),pr=parseNum(g("precio")),u=parseNum(g("monto"));
-    var why=!d?"fecha inválida ("+g("fecha")+")":!acc?"broker desconocido ("+g("broker")+")":!t?"operación inválida ("+g("operacion")+")":!s?"falta el símbolo":!kind?"tipo inválido ("+g("tipo")+")":!(pr>0)?"falta el precio":!(q>0)&&!(u>0)?"faltan unidades y monto":d>today()?"fecha futura":null;
+    var why=!d?"fecha inválida ("+g("fecha")+")":!acc?"broker desconocido ("+g("broker")+")":!t?"operación inválida ("+g("operacion")+")":!s?"falta el símbolo":!kind?"tipo inválido ("+g("tipo")+")":!(pr>0)?"falta el precio":!(q>0)&&!(u>0)?"faltan unidades y monto":d>today()?"fecha futura":t==="close"&&!d2?(g("fecha_cierre")?"fecha de cierre inválida ("+g("fecha_cierre")+")":"falta la fecha de cierre"):t==="close"&&!(p2>0)?"falta el precio de cierre":t==="close"&&(d2<d||d2>today())?"la fecha de cierre no cuadra":null;
     if(why){errs.push("Línea "+n+": "+why+".");continue;}
     if(!(q>0))q=unitsOf(u,pr);
-    if(!(u>0))u=t==="buy"?snapAmt(q*pr):null;
-    rows.push({line:n,d:d,a:acc,s:kind==="cedear"?cedKey(s):s,kind:kind,t:t,q:q,p:pr,u:u});
+    if(!(u>0))u=t!=="sell"?snapAmt(q*pr):null;
+    rows.push({line:n,d:d,a:acc,s:kind==="cedear"?cedKey(s):s,kind:kind,t:t,q:q,p:pr,u:u,d2:d2,p2:p2});
   }
   return {rows:rows,errs:errs};
 }
@@ -1364,7 +1366,8 @@ function impMatch(rows){
   rows.forEach(function(r){
     var ex=S.assets[r.s];
     if(ex&&ex.kind!==r.kind&&S.tx.some(function(x){return x.s===r.s;})){out.push({r:r,st:"err",why:sym(r.s)+" ya está cargado como "+CATS[ex.kind]});return;}
-    function size(x){return r.t==="buy"&&x.u>0&&r.u>0?Math.abs(x.u-r.u)/Math.max(x.u,r.u):Math.abs(x.q-r.q)/Math.max(x.q,r.q);}
+    function size(x){return r.t!=="sell"&&x.u>0&&r.u>0?Math.abs(x.u-r.u)/Math.max(x.u,r.u):Math.abs(x.q-r.q)/Math.max(x.q,r.q);}
+    if(r.t==="close"){out.push(impMatchClose(r,used));return;}
     var c=S.tx.filter(function(x){return !used[x.id]&&x.a===r.a&&x.s===r.s&&x.t===r.t&&Math.abs(dayDiff(x.d,r.d))<=2;});
     var good=c.filter(function(x){return size(x)<=0.03;}).sort(function(x,y){return Math.abs(dayDiff(x.d,r.d))-Math.abs(dayDiff(y.d,r.d))||size(x)-size(y);});
     if(good.length){
@@ -1378,29 +1381,56 @@ function impMatch(rows){
   });
   return out;
 }
+// una posición cerrada de la captura se busca entre tus compras ABIERTAS (mismo broker y activo, apertura ±2 días):
+// si está, se propone cerrarla (en parte si la captura cierra menos unidades). Si no está abierta, no se agrega nada:
+// o ya la cerraste (se avisa si se ve la venta) o hay un error en los datos, y queda para que lo revises
+function impMatchClose(r,used){
+  var open=lotsOf(r.a,r.s).open.filter(function(l){return !used["l"+l.id]&&Math.abs(dayDiff(l.d,r.d))<=2;});
+  function diff(l){return Math.abs(l.q-r.q)/Math.max(l.q,r.q);}
+  open.sort(function(x,y){return Math.abs(dayDiff(x.d,r.d))-Math.abs(dayDiff(y.d,r.d))||diff(x)-diff(y);});
+  var fit=open.filter(function(l){return l.q>=r.q*0.97;})[0];
+  if(fit){used["l"+fit.id]=1;return {r:r,st:"close",lot:fit,on:true,why:fit.q>r.q*1.03?"cierre parcial: quedan "+qtyFmt(fit.q-r.q)+" u. abiertas":null};}
+  var sold=S.tx.filter(function(x){return !used[x.id]&&x.t==="sell"&&x.a===r.a&&x.s===r.s&&Math.abs(dayDiff(x.d,r.d2))<=2&&Math.abs(x.q-r.q)/Math.max(x.q,r.q)<=0.03;})[0];
+  if(sold){used[sold.id]=1;return {r:r,st:"same",why:"ya está cerrada en tu cartera (venta del "+fdate(sold.d)+")"};}
+  if(open.length){var l=open[0];used["l"+l.id]=1;return {r:r,st:"dud",lot:l,on:false,act:"",why:"la compra abierta del "+fdate(l.d)+" tiene solo "+qtyFmt(l.q)+" u."};}
+  var any=lotsOf(r.a,r.s).open;
+  return {r:r,st:"miss",on:false,act:"",why:any.length?"tenés "+sym(r.s)+" abierto en "+r.a+", pero ninguna compra del "+fdate(r.d)+" (±2 días): revisá la fecha":"no hay "+sym(r.s)+" abierto en "+r.a+": o ya la cerraste o falta cargar la compra"};
+}
 function impRowTxt(r){
   var cur=r.kind==="cedear"?ars:function(x){return usd(x,2);};
+  if(r.t==="close")return r.a+" · "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" abierta el "+fdate(r.d)+" a "+cur(r.p)+" → cerrada el "+fdate(r.d2)+" a "+cur(r.p2);
   return fdate(r.d)+" · "+r.a+" · "+(r.t==="buy"?"compra":"venta")+" "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" a "+cur(r.p)+(r.u>0&&r.t==="buy"?" ("+cur(r.u)+")":"");
 }
 function impHtml(){
-  var h='<div class="card"><h2>Importar operaciones</h2><p class="small muted" style="margin:6px 0 10px">Mandale a Claude tus capturas de operaciones con estas instrucciones, y pegá acá el CSV que te devuelva. Vas a ver qué se agrega y qué se corrige antes de aplicar.</p>';
+  var h='<div class="card"><h2>Importar operaciones</h2><p class="small muted" style="margin:6px 0 10px">Mandale a Claude tus capturas de operaciones o del historial de posiciones cerradas con estas instrucciones, y pegá acá el CSV que te devuelva. Vas a ver qué se agrega y qué se corrige antes de aplicar.</p>';
   h+='<div class="lotbtns"><button class="btn ghost" id="imp-copy" type="button">Copiar instrucciones para Claude</button></div>';
-  h+='<textarea id="imp-text" spellcheck="false" aria-label="CSV de operaciones" placeholder="fecha,broker,operacion,simbolo,tipo,unidades,precio,monto" style="margin-top:10px;min-height:120px">'+esc(imp.text)+"</textarea>";
+  h+='<textarea id="imp-text" spellcheck="false" aria-label="CSV de operaciones" placeholder="fecha,broker,operacion,simbolo,tipo,unidades,precio,monto,fecha_cierre,precio_cierre" style="margin-top:10px;min-height:120px">'+esc(imp.text)+"</textarea>";
   h+='<div class="lotbtns" style="margin-top:10px"><button class="btn" id="imp-check" type="button">Revisar</button>'+(imp.plan||imp.text?'<button class="btn ghost" id="imp-clear" type="button">Limpiar</button>':"")+"</div>";
   h+='<div class="msg'+(imp.msg?(imp.bad?" down":" up"):"")+'" id="imp-msg" role="status">'+esc(imp.msg)+"</div>";
   var P=imp.plan;
   if(P){
-    var groups=[["new","Nuevas: se agregan"],["upd","Parecidas: se corrigen con el dato de la captura"],["dud","Dudosas: elegí qué hacer"],["same","Iguales: ya están cargadas"],["err","No se pueden importar"]];
+    var groups=[["new","Nuevas: se agregan"],["close","Se cierran en tu cartera"],["miss","No encontradas abiertas: revisá"],["upd","Parecidas: se corrigen con el dato de la captura"],["dud","Dudosas: elegí qué hacer"],["same","Iguales: ya están cargadas"],["err","No se pueden importar"]];
     groups.forEach(function(gr){
       var it=P.items.map(function(x,i){x.i=i;return x;}).filter(function(x){return x.st===gr[0];});
       if(!it.length)return;
       h+='<p class="small" style="margin:14px 0 4px"><b>'+gr[1]+" ("+it.length+")</b></p>";
       it.forEach(function(x){
         var box=x.st==="new"||x.st==="upd";
+        if(x.st==="close"){
+          // lo que se va a hacer, con la compra de tu cartera que se cierra y el resultado
+          var L=x.lot,cq=Math.min(x.r.q,L.q),cu=L.cost!=null?L.cost*cq/L.q0:cq*(L.p||x.r.p),res=cq*x.r.p2-cu,fm=x.r.kind==="cedear"?ars:function(v){return usd(v,2);};
+          h+='<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-impchk="'+x.i+'"'+(x.on?" checked":"")+' style="width:18px;min-height:18px;margin-top:2px"><span>Cerrar <b>'+esc(qtyFmt(cq)+" "+sym(x.r.s))+"</b> en "+esc(x.r.a)+": compra del "+esc(fdate(L.d))+(L.p!=null?" a "+esc(fm(L.p)):"")+" → venta el "+esc(fdate(x.r.d2))+" a "+esc(fm(x.r.p2))+' · <span class="'+cls(res)+'">'+(res>=0?"+":"−")+esc(fm(Math.abs(res)))+"</span>";
+          if(x.why)h+='<br><span class="tiny muted">'+esc(x.why)+"</span>";
+          h+="</span></label>";return;
+        }
         h+='<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">'+(box?'<input type="checkbox" data-impchk="'+x.i+'"'+(x.on?" checked":"")+' style="width:18px;min-height:18px;margin-top:2px">':"")+"<span>"+esc(impRowTxt(x.r));
-        if(x.st==="upd")h+='<br><span class="tiny muted">antes: '+esc(impRowTxt({d:x.tx.d,a:x.tx.a,s:x.tx.s,kind:x.r.kind,t:x.tx.t,q:x.tx.q,p:x.tx.p||0,u:x.tx.u}))+(x.tx.pe?" (precio estimado)":"")+"</span>";
+        if(x.st==="upd"&&x.sell)h+='<br><span class="tiny muted">antes: '+esc((x.tx?fdate(x.tx.d)+" a "+(x.tx.p!=null?x.tx.p:"?")+" · ":"")+"venta "+fdate(x.sell.d)+" de "+qtyFmt(x.sell.q)+" a "+(x.sell.p!=null?x.sell.p:"?"))+"</span>";
+        else if(x.st==="upd")h+='<br><span class="tiny muted">antes: '+esc(impRowTxt({d:x.tx.d,a:x.tx.a,s:x.tx.s,kind:x.r.kind,t:x.tx.t,q:x.tx.q,p:x.tx.p||0,u:x.tx.u}))+(x.tx.pe?" (precio estimado)":"")+"</span>";
         if(x.why)h+='<br><span class="tiny muted">'+esc(x.why)+"</span>";
-        if(x.st==="dud")h+='<br><select data-impsel="'+x.i+'" aria-label="Qué hacer" style="margin-top:6px;min-height:36px;padding:4px 8px;font-size:14px"><option value="">No tocar</option><option value="upd"'+(x.act==="upd"?" selected":"")+'>Corregir la que ya está</option><option value="new"'+(x.act==="new"?" selected":"")+">Agregar como nueva</option></select>";
+        if(x.st==="dud"||x.st==="miss"){
+          var opts=x.r.t==="close"?(x.st==="dud"?[["close","Cerrar esa compra (lo que tenga abierto)"]]:[["new","Agregarla igual (compra + venta)"]]):[["upd","Corregir la que ya está"],["new","Agregar como nueva"]];
+          h+='<br><select data-impsel="'+x.i+'" aria-label="Qué hacer" style="margin-top:6px;min-height:36px;padding:4px 8px;font-size:14px"><option value="">No tocar</option>'+opts.map(function(o){return '<option value="'+o[0]+'"'+(x.act===o[0]?" selected":"")+">"+o[1]+"</option>";}).join("")+"</select>";
+        }
         if(x.odd)h+='<br><span class="tiny down">⚠ el precio está muy lejos del actual: revisalo</span>';
         h+="</span></label>";
       });
@@ -1417,6 +1447,17 @@ function impApply(){
   P.items.forEach(function(x){
     if(!x.on)return;var r=x.r;
     if(!S.assets[r.s]){S.assets[r.s]={kind:r.kind,ccy:r.kind==="cedear"?"ARS":"USD",price:null,prev:null,ts:null,src:null};newSyms.push(r.s);}
+    if(r.t==="close"){
+      if(x.st==="close"||(x.st==="dud"&&x.act==="close")){
+        // si la compra tenía precio estimado y es la misma posición entera, se corrige con el de la captura
+        var bt=S.tx.filter(function(t){return t.id===x.lot.id;})[0],whole=Math.abs(x.lot.q-r.q)/Math.max(x.lot.q,r.q)<=0.03&&x.lot.q===x.lot.q0;
+        if(bt&&whole&&(bt.pe||bt.p==null)){bt.p=r.p;if(r.u>0)bt.u=r.u;delete bt.pe;}
+        S.tx.push({id:nextId(),d:r.d2,a:r.a,s:r.s,t:"sell",q:Math.min(r.q,x.lot.q),p:r.p2,lot:x.lot.id});na++;
+      }else if(x.st==="miss"&&x.act==="new"){
+        var nb={id:nextId(),d:r.d,a:r.a,s:r.s,t:"buy",q:r.q,p:r.p,u:r.u};S.tx.push(nb,{id:nextId(),d:r.d2,a:r.a,s:r.s,t:"sell",q:r.q,p:r.p2,lot:nb.id});na++;
+      }
+      return;
+    }
     if(x.st==="upd"||(x.st==="dud"&&x.act==="upd")){var t=x.tx;t.d=r.d;t.q=r.q;t.p=r.p;if(r.t==="buy"&&r.u>0)t.u=r.u;delete t.pe;nu++;}
     else{var n={id:nextId(),d:r.d,a:r.a,s:r.s,t:r.t,q:r.q,p:r.p};if(r.t==="buy")n.u=r.u;S.tx.push(n);na++;}
   });
@@ -1424,7 +1465,7 @@ function impApply(){
     var o=JSON.parse(bk);S.tx=o.tx;S.assets=o.assets;S.seq=o.seq;
     imp.msg="No se aplicó nada: alguna venta queda sin unidades suficientes en esa fecha. Revisá que estén las compras anteriores.";imp.bad=true;render();return;
   }
-  imp={text:"",plan:null,msg:"Listo: "+na+" agregada(s) y "+nu+" corregida(s).",bad:false};
+  imp={text:"",plan:null,msg:"Listo: "+na+" agregada(s) o cerrada(s)"+(nu?" y "+nu+" corregida(s)":"")+".",bad:false};
   save();snapshot();render();
   if(newSyms.length)refreshPrices();
 }
@@ -1886,6 +1927,11 @@ document.addEventListener("click",function(e){
     imp.text=val("imp-text");var pr=impParse(imp.text);
     imp.plan={items:impMatch(pr.rows),errs:pr.errs};
     imp.msg=pr.rows.length?"":(pr.errs[0]||"No encontré operaciones.");imp.bad=!pr.rows.length;
+    // nada para hacer: que se note (puede ser un error en los datos o que todo ya esté cargado)
+    if(pr.rows.length&&!imp.plan.items.some(function(x){return x.on;})){
+      var miss=imp.plan.items.filter(function(x){return x.st==="miss"||x.st==="dud"||x.st==="err";}).length;
+      imp.msg=miss?"No encontré nada para aplicar automáticamente: revisá las de abajo.":"Todo ya estaba cargado: no hay nada para aplicar.";imp.bad=!!miss;
+    }
     if(!pr.rows.length)imp.plan=pr.errs.length>1?{items:[],errs:pr.errs}:null;
     render();return;
   }
