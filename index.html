@@ -2087,17 +2087,22 @@ document.addEventListener("click",function(e){
     if(confirmKey!==key){confirmKey=key;if(detail)render();else document.getElementById("hist").innerHTML=histHtml();return;}
     var id=Number(key.slice(2));
     if(key.indexOf("tx")===0){
-      var t=S.tx.filter(function(x){return x.id===id;})[0];
-      S.tx=S.tx.filter(function(x){return x.id!==id;});
+      var t=S.tx.filter(function(x){return x.id===id;})[0],shrunk=null;
+      // una compra que ya se cerró en parte: se borra solo lo que sigue abierto y las cerradas (el historial) quedan
+      if(t&&t.t==="buy"&&(S.assets[t.s]||{}).kind!=="copy"){
+        var lo=lotsOf(t.a,t.s).open.filter(function(l){return l.id===id;})[0],cq=lo?lo.q0-lo.q:0;
+        if(lo&&cq>1e-9){shrunk={q:t.q,u:t.u};if(t.u!=null)t.u=Math.round(t.u*cq/t.q*100)/100;t.q=Math.round(cq*1e8)/1e8;}
+      }
+      if(!shrunk)S.tx=S.tx.filter(function(x){return x.id!==id;});
       var bad=false,isCopy=(S.assets[t.s]||{}).kind==="copy";
       // evitar posiciones negativas al borrar una compra (en copy trading se recalculan las cuotapartes)
       if(isCopy)bad=!recalcCopy(t.s);
       else bad=negPos();
-      if(bad){S.tx.push(t);if(isCopy)recalcCopy(t.s);confirmKey=null;msg=isCopy?"No se puede borrar: quedaría un retiro mayor a lo que había. Borrá primero el retiro.":"No se puede borrar: dejaría ventas sin compra. Borrá primero la venta.";render();return;}
+      if(bad){if(shrunk){t.q=shrunk.q;if(shrunk.u!=null)t.u=shrunk.u;}else S.tx.push(t);if(isCopy)recalcCopy(t.s);confirmKey=null;msg=isCopy?"No se puede borrar: quedaría un retiro mayor a lo que había. Borrá primero el retiro.":"No se puede borrar: dejaría ventas sin compra. Borrá primero la venta.";render();return;}
     }else if(key.indexOf("cv")===0){
       var cs=detail&&S.assets[detail.s];if(cs&&cs.vals){delete cs.vals[key.slice(2)];recalcCopy(detail.s);}
     }else S.flows=S.flows.filter(function(x){return x.id!==id;});
-    confirmKey=null;msg="Movimiento borrado."+(S.hist?" Para actualizar el historial, tocá Reconstruir historial en Ajustes.":"");
+    confirmKey=null;msg=(typeof shrunk!=="undefined"&&shrunk?"Se borró la parte abierta; las cerradas de esa compra quedan.":"Movimiento borrado.")+(S.hist?" Para actualizar el historial, tocá Reconstruir historial en Ajustes.":"");
     if(detail&&!S.tx.some(function(x){return x.a===detail.a&&x.s===detail.s;}))detail=null; // era la última operación: vuelve a la lista
     save();snapshot();render();return;
   }
