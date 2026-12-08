@@ -1322,7 +1322,8 @@ function impInstructions(){
     +"- unidades: cantidad comprada o vendida.\n"
     +"- precio: precio por unidad (en eToro, el de apertura). En USD; para CEDEARs, en pesos.\n"
     +"- monto: lo invertido en la compra (USD; pesos para CEDEARs). En ventas puede ir vacío.\n"
-    +"- fecha_cierre y precio_cierre: solo para cierre (fecha AAAA-MM-DD y precio por unidad al cerrar); en compras y ventas, vacíos.\n\n"
+    +"- fecha_cierre y precio_cierre: solo para cierre (fecha AAAA-MM-DD y precio por unidad al cerrar); en compras y ventas, vacíos.\n"
+    +"- En un cierre, si la captura no muestra la fecha o el precio de apertura, dejalos vacíos: la app busca la compra por unidades.\n\n"
     +"Reglas: números con punto decimal y sin separador de miles (1234.56). Si un dato no se ve en la captura, dejalo vacío (pero siempre precio y, al menos, unidades o monto). No inventes datos ni incluyas copy trading, depósitos, dividendos ni comisiones. No repitas operaciones que aparezcan en dos capturas.";
 }
 function impDate(v){
@@ -1352,10 +1353,11 @@ function impParse(text){
     var kind=IMP_KINDS[g("tipo").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")];
     var s=g("simbolo").toUpperCase().replace(/\s+/g,"").replace(/\.BA$/,"");
     var q=parseNum(g("unidades")),pr=parseNum(g("precio")),u=parseNum(g("monto"));
-    var why=!d?"fecha inválida ("+g("fecha")+")":!acc?"broker desconocido ("+g("broker")+")":!t?"operación inválida ("+g("operacion")+")":!s?"falta el símbolo":!kind?"tipo inválido ("+g("tipo")+")":!(pr>0)?"falta el precio":!(q>0)&&!(u>0)?"faltan unidades y monto":d>today()?"fecha futura":t==="close"&&!d2?(g("fecha_cierre")?"fecha de cierre inválida ("+g("fecha_cierre")+")":"falta la fecha de cierre"):t==="close"&&!(p2>0)?"falta el precio de cierre":t==="close"&&(d2<d||d2>today())?"la fecha de cierre no cuadra":null;
+    var cl=t==="close",noD=cl&&!g("fecha"),noP=cl&&!(pr>0)&&q>0;if(noD)d=null;if(noP)pr=null;
+    var why=!d&&!noD?"fecha inválida ("+g("fecha")+")":!acc?"broker desconocido ("+g("broker")+")":!t?"operación inválida ("+g("operacion")+")":!s?"falta el símbolo":!kind?"tipo inválido ("+g("tipo")+")":!(pr>0)&&!noP?"falta el precio":!(q>0)&&!(u>0)?"faltan unidades y monto":d&&d>today()?"fecha futura":t==="close"&&!d2?(g("fecha_cierre")?"fecha de cierre inválida ("+g("fecha_cierre")+")":"falta la fecha de cierre"):t==="close"&&!(p2>0)?"falta el precio de cierre":t==="close"&&((d&&d2<d)||d2>today())?"la fecha de cierre no cuadra":null;
     if(why){errs.push("Línea "+n+": "+why+".");continue;}
     if(!(q>0))q=unitsOf(u,pr);
-    if(!(u>0))u=t!=="sell"?snapAmt(q*pr):null;
+    if(!(u>0))u=t!=="sell"&&pr>0?snapAmt(q*pr):null;
     rows.push({line:n,d:d,a:acc,s:kind==="cedear"?cedKey(s):s,kind:kind,t:t,q:q,p:pr,u:u,d2:d2,p2:p2});
   }
   return {rows:rows,errs:errs};
@@ -1381,24 +1383,38 @@ function impMatch(rows){
   });
   return out;
 }
-// una posición cerrada de la captura se busca entre tus compras ABIERTAS (mismo broker y activo, apertura ±2 días):
-// si está, se propone cerrarla (en parte si la captura cierra menos unidades). Si no está abierta, no se agrega nada:
-// o ya la cerraste (se avisa si se ve la venta) o hay un error en los datos, y queda para que lo revises
+// una posición cerrada de la captura se busca entre tus compras ABIERTAS (mismo broker y activo): solo se cierra sola
+// la compra idéntica (unidades ±3% y precio de apertura ±2%, si vino), la de fecha más cercana. Nunca se hace un cierre
+// parcial sin preguntar: si solo hay una compra más grande o con otra fecha, queda como dudosa para que elijas.
+// Si no está abierta, no se agrega nada: o ya la cerraste (se avisa si se ve la venta) o hay un error en los datos
 function impMatchClose(r,used){
-  var open=lotsOf(r.a,r.s).open.filter(function(l){return !used["l"+l.id]&&Math.abs(dayDiff(l.d,r.d))<=2;});
   function diff(l){return Math.abs(l.q-r.q)/Math.max(l.q,r.q);}
-  open.sort(function(x,y){return Math.abs(dayDiff(x.d,r.d))-Math.abs(dayDiff(y.d,r.d))||diff(x)-diff(y);});
-  var fit=open.filter(function(l){return l.q>=r.q*0.97;})[0];
-  if(fit){used["l"+fit.id]=1;return {r:r,st:"close",lot:fit,on:true,why:fit.q>r.q*1.03?"cierre parcial: quedan "+qtyFmt(fit.q-r.q)+" u. abiertas":null};}
+  function pdiff(l){return r.p>0&&l.p>0?Math.abs(l.p-r.p)/r.p:0;}
+  function dd(l){return r.d?Math.abs(dayDiff(l.d,r.d)):0;}
+  function lt(l){return qtyFmt(l.q)+" u."+(l.p>0?" a "+l.p:"");}
+  var all=lotsOf(r.a,r.s).open.filter(function(l){return !used["l"+l.id];});
+  var same=all.filter(function(l){return diff(l)<=0.03&&pdiff(l)<=0.02;});
+  same.sort(function(x,y){return dd(x)-dd(y)||pdiff(x)-pdiff(y)||diff(x)-diff(y)||(x.d<y.d?-1:1);});
+  var fit=same[0];
+  if(fit&&dd(fit)<=2){
+    used["l"+fit.id]=1;
+    var note=!r.d?"sin fecha de apertura: coincide por unidades"+(r.p>0?" y precio":"")+(same.length>1?" (había "+same.length+" parecidas; elegí la del "+fdate(fit.d)+")":""):null;
+    return {r:r,st:"close",lot:fit,on:true,why:note};
+  }
   var sold=S.tx.filter(function(x){return !used[x.id]&&x.t==="sell"&&x.a===r.a&&x.s===r.s&&Math.abs(dayDiff(x.d,r.d2))<=2&&Math.abs(x.q-r.q)/Math.max(x.q,r.q)<=0.03;})[0];
   if(sold){used[sold.id]=1;return {r:r,st:"same",why:"ya está cerrada en tu cartera (venta del "+fdate(sold.d)+")"};}
-  if(open.length){var l=open[0];used["l"+l.id]=1;return {r:r,st:"dud",lot:l,on:false,act:"",why:"la compra abierta del "+fdate(l.d)+" tiene solo "+qtyFmt(l.q)+" u."};}
-  var any=lotsOf(r.a,r.s).open;
-  return {r:r,st:"miss",on:false,act:"",why:any.length?"tenés "+sym(r.s)+" abierto en "+r.a+", pero ninguna compra del "+fdate(r.d)+" (±2 días): revisá la fecha":"no hay "+sym(r.s)+" abierto en "+r.a+": o ya la cerraste o falta cargar la compra"};
+  // idéntica pero con otra fecha de apertura
+  if(fit){used["l"+fit.id]=1;return {r:r,st:"dud",lot:fit,on:false,act:"",why:"hay una compra abierta igual ("+lt(fit)+") pero del "+fdate(fit.d)+", no del "+fdate(r.d)};}
+  // una compra más grande: sería un cierre parcial, solo si lo elegís
+  var big=all.filter(function(l){return l.q>r.q*1.03&&dd(l)<=2;}).sort(function(x,y){return dd(x)-dd(y)||pdiff(x)-pdiff(y)||diff(x)-diff(y);})[0];
+  if(big){used["l"+big.id]=1;return {r:r,st:"dud",lot:big,on:false,act:"",part:true,why:"no hay una compra abierta de "+qtyFmt(r.q)+" u."+(r.d?" del "+fdate(r.d):"")+"; la más parecida es la del "+fdate(big.d)+" con "+lt(big)+" (cerrarla en parte dejaría "+qtyFmt(big.q-r.q)+" u. abiertas)"};}
+  var near=all.filter(function(l){return dd(l)<=2;}).sort(function(x,y){return diff(x)-diff(y)||pdiff(x)-pdiff(y);})[0];
+  if(near){used["l"+near.id]=1;return {r:r,st:"dud",lot:near,on:false,act:"",why:"la compra abierta más parecida es la del "+fdate(near.d)+", con "+lt(near)+" (unidades o precio distintos)"};}
+  return {r:r,st:"miss",on:false,act:"",why:all.length?"tenés "+sym(r.s)+" abierto en "+r.a+", pero ninguna compra que coincida"+(r.d?" del "+fdate(r.d)+" (±2 días)":"")+": revisá los datos":"no hay "+sym(r.s)+" abierto en "+r.a+": o ya la cerraste o falta cargar la compra"};
 }
 function impRowTxt(r){
   var cur=r.kind==="cedear"?ars:function(x){return usd(x,2);};
-  if(r.t==="close")return r.a+" · "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" abierta el "+fdate(r.d)+" a "+cur(r.p)+" → cerrada el "+fdate(r.d2)+" a "+cur(r.p2);
+  if(r.t==="close")return r.a+" · "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" abierta "+(r.d?"el "+fdate(r.d):"(sin fecha)")+(r.p>0?" a "+cur(r.p):"")+" → cerrada el "+fdate(r.d2)+" a "+cur(r.p2);
   return fdate(r.d)+" · "+r.a+" · "+(r.t==="buy"?"compra":"venta")+" "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" a "+cur(r.p)+(r.u>0&&r.t==="buy"?" ("+cur(r.u)+")":"");
 }
 function impHtml(){
@@ -1428,8 +1444,8 @@ function impHtml(){
         else if(x.st==="upd")h+='<br><span class="tiny muted">antes: '+esc(impRowTxt({d:x.tx.d,a:x.tx.a,s:x.tx.s,kind:x.r.kind,t:x.tx.t,q:x.tx.q,p:x.tx.p||0,u:x.tx.u}))+(x.tx.pe?" (precio estimado)":"")+"</span>";
         if(x.why)h+='<br><span class="tiny muted">'+esc(x.why)+"</span>";
         if(x.st==="dud"||x.st==="miss"){
-          var opts=x.r.t==="close"?(x.st==="dud"?[["close","Cerrar esa compra (lo que tenga abierto)"]]:[["new","Agregarla igual (compra + venta)"]]):[["upd","Corregir la que ya está"],["new","Agregar como nueva"]];
-          h+='<br><select data-impsel="'+x.i+'" aria-label="Qué hacer" style="margin-top:6px;min-height:36px;padding:4px 8px;font-size:14px"><option value="">No tocar</option>'+opts.map(function(o){return '<option value="'+o[0]+'"'+(x.act===o[0]?" selected":"")+">"+o[1]+"</option>";}).join("")+"</select>";
+          var opts=x.r.t==="close"?(x.st==="dud"?[["close",x.part?"Cerrar "+qtyFmt(x.r.q)+" u. en esa compra (parcial)":"Cerrar en esa compra"]]:x.r.d&&x.r.p>0?[["new","Agregarla igual (compra + venta)"]]:[]):[["upd","Corregir la que ya está"],["new","Agregar como nueva"]];
+          if(opts.length)h+='<br><select data-impsel="'+x.i+'" aria-label="Qué hacer" style="margin-top:6px;min-height:36px;padding:4px 8px;font-size:14px"><option value="">No tocar</option>'+opts.map(function(o){return '<option value="'+o[0]+'"'+(x.act===o[0]?" selected":"")+">"+o[1]+"</option>";}).join("")+"</select>";
         }
         if(x.odd)h+='<br><span class="tiny down">⚠ el precio está muy lejos del actual: revisalo</span>';
         h+="</span></label>";
@@ -1451,7 +1467,7 @@ function impApply(){
       if(x.st==="close"||(x.st==="dud"&&x.act==="close")){
         // si la compra tenía precio estimado y es la misma posición entera, se corrige con el de la captura
         var bt=S.tx.filter(function(t){return t.id===x.lot.id;})[0],whole=Math.abs(x.lot.q-r.q)/Math.max(x.lot.q,r.q)<=0.03&&x.lot.q===x.lot.q0;
-        if(bt&&whole&&(bt.pe||bt.p==null)){bt.p=r.p;if(r.u>0)bt.u=r.u;delete bt.pe;}
+        if(bt&&whole&&r.p>0&&(bt.pe||bt.p==null)){bt.p=r.p;if(r.u>0)bt.u=r.u;delete bt.pe;}
         S.tx.push({id:nextId(),d:r.d2,a:r.a,s:r.s,t:"sell",q:Math.min(r.q,x.lot.q),p:r.p2,lot:x.lot.id});na++;
       }else if(x.st==="miss"&&x.act==="new"){
         var nb={id:nextId(),d:r.d,a:r.a,s:r.s,t:"buy",q:r.q,p:r.p,u:r.u};S.tx.push(nb,{id:nextId(),d:r.d2,a:r.a,s:r.s,t:"sell",q:r.q,p:r.p2,lot:nb.id});na++;
