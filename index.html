@@ -1312,17 +1312,17 @@ function vMov(){
 var imp={text:"",plan:null,msg:"",bad:false};
 var IMP_KINDS={accion:"us",acciones:"us",etf:"us",stock:"us",cripto:"crypto",crypto:"crypto",cedear:"cedear"};
 function impInstructions(){
-  return "Leé mis capturas de operaciones o de posiciones cerradas y pasalas a CSV para importarlas en mi app. Respondé SOLO con el CSV dentro de un bloque de código, sin comentarios.\n\n"
+  return "Leé mis capturas de posiciones abiertas, de operaciones o de posiciones cerradas y pasalas a CSV para importarlas en mi app. Respondé SOLO con el CSV dentro de un bloque de código, sin comentarios.\n\n"
     +"Primera línea (encabezado), exactamente:\nfecha,broker,operacion,simbolo,tipo,unidades,precio,monto,fecha_cierre,precio_cierre\n\n"
     +"Una línea por cada compra, venta o posición cerrada:\n"
     +"- fecha: AAAA-MM-DD (la fecha de la operación; en una posición cerrada, la de apertura).\n"
     +"- broker: uno de "+S.accounts.join(", ")+" (escrito igual).\n"
-    +"- operacion: compra, venta o cierre (cierre = una posición cerrada completa, como las del historial de eToro).\n"
+    +"- operacion: abierta, compra, venta o cierre. abierta = cada posición abierta que se ve HOY en la pantalla de posiciones del broker (con todas las de ese activo, la app deja ese activo exactamente igual). compra/venta = operaciones del historial. cierre = una posición cerrada completa, como las del historial de eToro.\n"
     +"- simbolo: el ticker de EE.UU. (VOO, AAPL, BRK.B) o la cripto (BTC, ETH). Para CEDEARs, el ticker sin .BA.\n"
     +"- tipo: etf, accion, cripto o cedear.\n"
     +"- unidades: cantidad comprada o vendida.\n"
     +"- precio: precio por unidad (en eToro, el de apertura). En USD; para CEDEARs, en pesos.\n"
-    +"- monto: lo invertido en la compra (USD; pesos para CEDEARs). En ventas puede ir vacío.\n"
+    +"- monto: lo invertido en la compra o posición abierta (USD; pesos para CEDEARs). En ventas puede ir vacío.\n"
     +"- fecha_cierre y precio_cierre: solo para cierre (fecha AAAA-MM-DD y precio por unidad al cerrar); en compras y ventas, vacíos.\n"
     +"- En un cierre, si la captura no muestra la fecha o el precio de apertura, dejalos vacíos: la app busca la compra por unidades.\n\n"
     +"Reglas: números con punto decimal y sin separador de miles (1234.56). Si un dato no se ve en la captura, dejalo vacío (pero siempre precio y, al menos, unidades o monto). No inventes datos ni incluyas copy trading, depósitos, dividendos ni comisiones. No repitas operaciones que aparezcan en dos capturas.";
@@ -1349,7 +1349,7 @@ function impParse(text){
     var f=lines[i].split(sep).map(function(x){return x.trim().replace(/^"|"$/g,"");}),n=nums[i];
     function g(c){return ix[c]>-1?(f[ix[c]]||""):"";}
     var d=impDate(g("fecha")),acc=S.accounts.filter(function(x){return x.toLowerCase()===g("broker").toLowerCase();})[0];
-    var op=g("operacion").toLowerCase(),t=op==="compra"||op==="buy"?"buy":op==="venta"||op==="sell"?"sell":op==="cierre"||op==="cerrada"||op==="close"?"close":null;
+    var op=g("operacion").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""),t=op==="abierta"||op==="abierto"||op==="open"||op==="posicion abierta"?"open":op==="compra"||op==="buy"?"buy":op==="venta"||op==="sell"?"sell":op==="cierre"||op==="cerrada"||op==="close"?"close":null;
     var d2=t==="close"?impDate(g("fecha_cierre")):null,p2=t==="close"?parseNum(g("precio_cierre")):null;
     var kind=IMP_KINDS[g("tipo").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")];
     var s=g("simbolo").toUpperCase().replace(/\s+/g,"").replace(/\.BA$/,"");
@@ -1365,8 +1365,9 @@ function impParse(text){
 }
 // cada fila contra lo cargado: nueva, actualizar (misma operación con diferencias chicas), igual o dudosa
 function impMatch(rows){
-  var used={},out=[];
+  var used={},out=[],opens={};
   rows.forEach(function(r){
+    if(r.t==="open"){var ex0=S.assets[r.s];if(ex0&&ex0.kind!==r.kind&&S.tx.some(function(x){return x.s===r.s;})){out.push({r:r,st:"err",why:sym(r.s)+" ya está cargado como "+CATS[ex0.kind]});return;}(opens[r.a+"|"+r.s]=opens[r.a+"|"+r.s]||[]).push(r);return;}
     var ex=S.assets[r.s];
     if(ex&&ex.kind!==r.kind&&S.tx.some(function(x){return x.s===r.s;})){out.push({r:r,st:"err",why:sym(r.s)+" ya está cargado como "+CATS[ex.kind]});return;}
     function size(x){return r.t!=="sell"&&x.u>0&&r.u>0?Math.abs(x.u-r.u)/Math.max(x.u,r.u):Math.abs(x.q-r.q)/Math.max(x.q,r.q);}
@@ -1382,7 +1383,43 @@ function impMatch(rows){
     if(near.length){used[near[0].id]=1;out.push({r:r,st:"dud",tx:near[0],on:false,act:"",why:"hay una "+(r.t==="buy"?"compra":"venta")+" del "+fdate(near[0].d)+" de "+qtyFmt(near[0].q)+" u. (tamaño distinto)"});return;}
     out.push({r:r,st:"new",on:true,odd:ex&&pxOdd(ex,r.p)});
   });
+  Object.keys(opens).forEach(function(k){impMatchOpen(opens[k],out);});
   return out;
+}
+// posiciones abiertas del broker para un activo: la app queda igual. Cada una se busca entre lo que tenés abierto
+// (unidades ±3%, precio ±2%, fecha ±3 días): la que está no se toca, la que falta se agrega y lo que tenés abierto
+// en la app pero no está en el broker se saca (solo lo abierto: las cerradas y su historial quedan)
+function impMatchOpen(rows,out){
+  var a=rows[0].a,s=rows[0].s,ex=S.assets[s],lots=lotsOf(a,s).open,taken={};
+  rows.forEach(function(r){
+    function sc(l){var dq=Math.abs(l.q-r.q)/Math.max(l.q,r.q),dp=l.p>0?Math.abs(l.p-r.p)/r.p:0,dd=Math.abs(dayDiff(l.d,r.d));return dq<=0.03&&dp<=0.02&&dd<=3?dd*10+dq+dp:null;}
+    var best=null,bs=null;lots.forEach(function(l){if(taken[l.id])return;var v=sc(l);if(v!=null&&(bs==null||v<bs)){best=l;bs=v;}});
+    if(best){taken[best.id]=1;out.push({r:r,st:"same",why:"igual en tu app"});return;}
+    out.push({r:r,st:"new",on:true,odd:ex&&pxOdd(ex,r.p),why:"falta en tu app: se agrega"});
+  });
+  lots.forEach(function(l){
+    if(taken[l.id])return;
+    out.push({r:{a:a,s:s,kind:rows[0].kind,t:"drop",d:l.d,q:l.q,p:l.p},st:"drop",lot:l,on:true,why:"abierta en tu app pero no en "+a+": se saca"+(l.q0>l.q+1e-9?" la parte abierta (lo ya cerrado de esa compra queda)":"")});
+  });
+}
+// cada venta queda fija a la compra de la que hoy descuenta (partida si descuenta de varias), para que borrar o
+// agregar compras no la haga saltar a otra compra
+function pinSells(a,s){
+  var L=lotsOf(a,s),by={};L.closes.forEach(function(c){(by[c.sell]=by[c.sell]||[]).push(c);});
+  Object.keys(by).forEach(function(k){
+    var cs=by[k],t=txById(Number(k));if(!t)return;
+    if(cs.length===1){t.lot=cs[0].lot;return;}
+    t.lot=cs[0].lot;t.q=cs[0].q;
+    cs.slice(1).forEach(function(c){S.tx.push({id:nextId(),d:t.d,a:t.a,s:t.s,t:"sell",q:c.q,p:t.p,lot:c.lot});});
+  });
+}
+// borra lo que sigue abierto de una compra: si una parte ya se cerró, queda solo esa parte
+function dropOpen(id){
+  var t=txById(id);if(!t)return;pinSells(t.a,t.s);
+  var lo=lotsOf(t.a,t.s).open.filter(function(l){return l.id===id;})[0];if(!lo)return;
+  var cq=lo.q0-lo.q;
+  if(cq>1e-9){if(t.u!=null)t.u=Math.round(t.u*cq/t.q*100)/100;t.q=Math.round(cq*1e8)/1e8;}
+  else S.tx=S.tx.filter(function(x){return x.id!==id;});
 }
 // una posición cerrada de la captura (en eToro cada posición es independiente) contra tu app:
 // 1) si su venta ya está cargada, nada; salvo que se haya descontado de otra compra que sigue abierta: se corrige
@@ -1420,6 +1457,7 @@ function impMatchClose(r,used){
 }
 function impRowTxt(r){
   var cur=r.kind==="cedear"?ars:function(x){return usd(x,2);};
+  if(r.t==="open"||r.t==="drop")return r.a+" · "+(r.t==="open"?"abierta ":"")+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" del "+fdate(r.d)+(r.p>0?" a "+cur(r.p):"")+(r.u>0&&r.t==="open"?" ("+cur(r.u)+")":"");
   if(r.t==="close")return r.a+" · "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" abierta "+(r.d?"el "+fdate(r.d):"(sin fecha)")+(r.p>0?" a "+cur(r.p):"")+" → cerrada el "+fdate(r.d2)+" a "+cur(r.p2);
   return fdate(r.d)+" · "+r.a+" · "+(r.t==="buy"?"compra":"venta")+" "+qtyFmt(r.q)+" "+sym(r.s)+(r.kind==="cedear"?" CEDEAR":"")+" a "+cur(r.p)+(r.u>0&&r.t==="buy"?" ("+cur(r.u)+")":"");
 }
@@ -1431,13 +1469,13 @@ function impHtml(){
   h+='<div class="msg'+(imp.msg?(imp.bad?" down":" up"):"")+'" id="imp-msg" role="status">'+esc(imp.msg)+"</div>";
   var P=imp.plan;
   if(P){
-    var groups=[["new","Nuevas: se agregan"],["close","Se cierran en tu cartera"],["miss","No encontradas abiertas: revisá"],["upd","Parecidas: se corrigen con el dato de la captura"],["dud","Dudosas: elegí qué hacer"],["same","Iguales: ya están cargadas"],["err","No se pueden importar"]];
+    var groups=[["new","Nuevas: se agregan"],["drop","Se sacan de tu app"],["close","Se cierran en tu cartera"],["miss","No encontradas abiertas: revisá"],["upd","Parecidas: se corrigen con el dato de la captura"],["dud","Dudosas: elegí qué hacer"],["same","Iguales: ya están cargadas"],["err","No se pueden importar"]];
     groups.forEach(function(gr){
       var it=P.items.map(function(x,i){x.i=i;return x;}).filter(function(x){return x.st===gr[0];});
       if(!it.length)return;
       h+='<p class="small" style="margin:14px 0 4px"><b>'+gr[1]+" ("+it.length+")</b></p>";
       it.forEach(function(x){
-        var box=x.st==="new"||x.st==="upd";
+        var box=x.st==="new"||x.st==="upd"||x.st==="drop";
         if(x.st==="close"){
           // lo que se va a hacer, con la compra de tu cartera que se cierra y el resultado
           var L=x.lot,cq=Math.min(x.r.q,L.q),cu=L.cost!=null?L.cost*cq/L.q0:cq*(L.p||x.r.p),res=cq*x.r.p2-cu,fm=x.r.kind==="cedear"?ars:function(v){return usd(v,2);};
@@ -1469,9 +1507,13 @@ function impHtml(){
 function impApply(){
   var P=imp.plan;if(!P)return;
   var bk=JSON.stringify({tx:S.tx,assets:S.assets,seq:S.seq}),na=0,nu=0,newSyms=[];
+  // antes de tocar nada, cada venta queda fija a su compra
+  var pk={};P.items.forEach(function(x){if(x.on&&!pk[x.r.a+"|"+x.r.s]){pk[x.r.a+"|"+x.r.s]=1;pinSells(x.r.a,x.r.s);}});
   P.items.forEach(function(x){
     if(!x.on)return;var r=x.r;
     if(!S.assets[r.s]){S.assets[r.s]={kind:r.kind,ccy:r.kind==="cedear"?"ARS":"USD",price:null,prev:null,ts:null,src:null};newSyms.push(r.s);}
+    if(r.t==="drop"){dropOpen(x.lot.id);nu++;return;}
+    if(r.t==="open"){S.tx.push({id:nextId(),d:r.d,a:r.a,s:r.s,t:"buy",q:r.q,p:r.p,u:r.u});na++;return;}
     if(r.t==="close"){
       if(x.st==="close"||(x.st==="dud"&&x.act==="close")){
         // se cierra la compra entera (es la misma posición); si tenía precio estimado, se corrige con el de la captura
@@ -1503,7 +1545,7 @@ function impApply(){
     var o=JSON.parse(bk);S.tx=o.tx;S.assets=o.assets;S.seq=o.seq;
     imp.msg="No se aplicó nada: alguna venta queda sin unidades suficientes en esa fecha. Revisá que estén las compras anteriores.";imp.bad=true;render();return;
   }
-  imp={text:"",plan:null,msg:"Listo: "+na+" agregada(s) o cerrada(s)"+(nu?" y "+nu+" corregida(s)":"")+".",bad:false};
+  imp={text:"",plan:null,msg:"Listo: "+na+" agregada(s) o cerrada(s)"+(nu?" y "+nu+" corregida(s) o sacada(s)":"")+".",bad:false};
   save();snapshot();render();
   if(newSyms.length)refreshPrices();
 }
@@ -2090,6 +2132,7 @@ document.addEventListener("click",function(e){
       var t=S.tx.filter(function(x){return x.id===id;})[0],shrunk=null;
       // una compra que ya se cerró en parte: se borra solo lo que sigue abierto y las cerradas (el historial) quedan
       if(t&&t.t==="buy"&&(S.assets[t.s]||{}).kind!=="copy"){
+        pinSells(t.a,t.s); // que las ventas no salten a otra compra al borrar esta
         var lo=lotsOf(t.a,t.s).open.filter(function(l){return l.id===id;})[0],cq=lo?lo.q0-lo.q:0;
         if(lo&&cq>1e-9){shrunk={q:t.q,u:t.u};if(t.u!=null)t.u=Math.round(t.u*cq/t.q*100)/100;t.q=Math.round(cq*1e8)/1e8;}
       }
@@ -2205,20 +2248,28 @@ window.App={
     paintStatus();var f=document.getElementById("f-cloud");if(f)f.innerHTML=cloudLine();
   },
   // junta los movimientos de otro dispositivo que no estén acá (ver el módulo de Firebase); devuelve cuántos sumó
-  merge:function(o){
-    if(!o||!Array.isArray(o.tx))return 0;
+  // firmas de los movimientos de una versión: sirven para saber qué es nuevo en otro dispositivo
+  sigs:function(o){
+    return (o&&o.tx||[]).map(function(t){return "t|"+[t.d,t.a,t.s,t.t,t.q,t.p,t.u].join("|");})
+      .concat((o&&o.flows||[]).map(function(f){return "f|"+[f.d,f.a,f.amt].join("|");}));
+  },
+  // suma los movimientos que el otro dispositivo cargó después de la última sincronización (base). Lo que no está
+  // acá pero sí en la base es algo que borraste o corregiste en este dispositivo: no vuelve
+  merge:function(o,base){
+    if(!o||!Array.isArray(o.tx)||!base)return 0;
     function sig(t){return [t.d,t.a,t.s,t.t,t.q,t.p,t.u].join("|");}
     function fsig(f){return [f.d,f.a,f.amt].join("|");}
+    var old={};base.forEach(function(k){old[k]=1;});
     var have={},ids={},n=0;S.tx.forEach(function(t){have[sig(t)]=1;ids[t.id]=1;});
     o.tx.forEach(function(t){
-      if(have[sig(t)])return;
+      if(have[sig(t)]||old["t|"+sig(t)])return;
       var c=JSON.parse(JSON.stringify(t));if(ids[c.id]||c.id==null)c.id=nextId();ids[c.id]=1;
       if(c.lot!=null&&!S.tx.some(function(x){return x.id===c.lot;}))delete c.lot;
       S.tx.push(c);have[sig(c)]=1;n++;
       if(!S.assets[c.s]&&o.assets&&o.assets[c.s])S.assets[c.s]=o.assets[c.s];
     });
     var fh={};S.flows.forEach(function(f){fh[fsig(f)]=1;});
-    (o.flows||[]).forEach(function(f){if(fh[fsig(f)])return;var c=JSON.parse(JSON.stringify(f));c.id=nextId();S.flows.push(c);fh[fsig(c)]=1;n++;});
+    (o.flows||[]).forEach(function(f){if(fh[fsig(f)]||old["f|"+fsig(f)])return;var c=JSON.parse(JSON.stringify(f));c.id=nextId();S.flows.push(c);fh[fsig(c)]=1;n++;});
     Object.keys(o.assets||{}).forEach(function(k){var a=o.assets[k];if(S.assets[k]&&a.kind==="copy"&&a.vals){S.assets[k].vals=S.assets[k].vals||{};for(var d in a.vals)if(S.assets[k].vals[d]==null)S.assets[k].vals[d]=a.vals[d];}});
     if(n){S.seq=Math.max(S.seq,(o.seq||0))+1;save(true);if(opened)render();}
     return n;
@@ -2249,7 +2300,7 @@ else setTimeout(function(){if(!opened&&gateMode==="load"){gateMode="error";gateT
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-import {getFirestore,doc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import {getFirestore,doc,runTransaction,onSnapshot} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
 const firebaseConfig={
   apiKey:"AIzaSyCpQEmyxq9_B_k7hlfrjs5W9CM9P9uP5GM",
@@ -2261,12 +2312,15 @@ const firebaseConfig={
 };
 const PEND="mi-portfolio-pend"; // uid con cambios del usuario que todavía no llegaron a la nube
 const PENDTS="mi-portfolio-pend-ts"; // cuándo empezaron esos cambios sin subir (para detectar si otro dispositivo guardó después)
+const BASE="mi-portfolio-base"; // movimientos de la última versión sincronizada con la nube (para juntar sin revivir borrados)
 const App=window.App;
 const fbApp=initializeApp(firebaseConfig),auth=getAuth(fbApp),db=getFirestore(fbApp);
-let uid=null,ref=null,unsub=null,ready=false,dirty=false,timer=null,last=null,inflight=Promise.resolve(true);
+let uid=null,ref=null,unsub=null,ready=false,dirty=false,timer=null,last=null,baseUpd=0,inflight=Promise.resolve(true);
 
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}}
+function setBase(txt,upd){baseUpd=upd||0;try{lsSet(BASE,JSON.stringify(App.sigs(JSON.parse(txt))));}catch(e){}}
+function getBase(){try{return JSON.parse(lsGet(BASE)||"null");}catch(e){return null;}}
 // estado para la pantalla: el texto, si hubo error y si quedan cambios de este dispositivo sin llegar a la nube
 function sync(t,bad){App.cloud({sync:t,bad:!!bad,pend:!!uid&&(dirty||lsGet(PEND)===uid)});}
 function errText(e){
@@ -2278,15 +2332,40 @@ function errText(e){
   return "Error: "+(c||(e&&e.message)||"desconocido");
 }
 
+// sube los datos, pero solo si la nube sigue en la versión que este dispositivo conoce (baseUpd). Si otro dispositivo
+// guardó en el medio: lo automático de acá (precios, fotos del día) no pisa nada y se toma lo de la nube; los cambios
+// del usuario se juntan con los del otro dispositivo y se vuelve a intentar
 function flush(){
   clearTimeout(timer);timer=null;
-  if(!dirty||!ready||!ref)return inflight;
+  inflight=inflight.then(run,run);
+  return inflight;
+}
+function run(){
+  if(!dirty||!ready||!ref)return true;
   dirty=false;
   const txt=JSON.stringify(App.data());
-  if(txt===last)return inflight;
-  last=txt;sync("Guardando…");
-  const myUid=uid;
-  inflight=setDoc(ref,{data:txt,upd:Date.now()}).then(()=>{
+  if(txt===last)return true;
+  const mine=lsGet(PEND)===uid,myUid=uid,now=Date.now();
+  sync(mine?"Guardando…":"Sincronizando…");
+  let stale=null;
+  return runTransaction(db,async tr=>{
+    stale=null;
+    const s=await tr.get(ref),upd=s.exists()?Number(s.get("upd")||0):0;
+    if(s.exists()&&upd!==baseUpd){stale={data:s.get("data"),upd:upd};return;}
+    tr.set(ref,{data:txt,upd:now});
+  }).then(()=>{
+    if(stale){
+      if(mine){
+        const n=App.merge(JSON.parse(stale.data),getBase());
+        setBase(stale.data,stale.upd);dirty=true;
+        if(n)App.cloud({note:"Juntamos "+n+" movimiento(s) cargados en otro dispositivo con los de este."});
+        return run();
+      }
+      last=stale.data;setBase(stale.data,stale.upd);
+      if(!dirty)App.replace(JSON.parse(stale.data),false);
+      sync("Actualizado desde otro dispositivo");return true;
+    }
+    last=txt;setBase(txt,now);
     if(!dirty&&lsGet(PEND)===myUid){lsSet(PEND,null);lsSet(PENDTS,null);}
     if(!dirty)sync("Guardado en la nube");
     return true;
@@ -2296,7 +2375,6 @@ function flush(){
     clearTimeout(timer);timer=setTimeout(flush,15000);
     return false;
   });
-  return inflight;
 }
 
 window.Cloud={
@@ -2344,17 +2422,18 @@ onAuthStateChanged(auth,user=>{
       if(snap.metadata.fromCache)return; // esperar la respuesta real del servidor
       ready=true;
       const remote=snap.exists()?snap.get("data"):null;
+      baseUpd=snap.exists()?Number(snap.get("upd")||0):0;
       if(remote!=null&&lsGet(PEND)===uid){
         // cambios de este dispositivo sin subir: si otro dispositivo guardó después de que empezaron, se juntan los
         // movimientos de los dos (antes los de acá pisaban a los otros); si no, los de acá van tal cual
         const since=Number(lsGet(PENDTS)||0),upd=Number(snap.get("upd")||0);
         if(remote!==JSON.stringify(App.data())&&(!since||upd>since)){
-          const n=App.merge(JSON.parse(remote));
+          const n=App.merge(JSON.parse(remote),getBase());
           if(n)App.cloud({note:"Juntamos "+n+" movimiento(s) cargados en otro dispositivo con los de este."});
         }
       }
-      if(remote==null||lsGet(PEND)===uid){dirty=true;flush();App.open();return;} // primera vez, o cambios locales sin subir
-      last=remote;
+      if(remote==null||lsGet(PEND)===uid){if(remote!=null)setBase(remote,baseUpd);dirty=true;flush();App.open();return;} // primera vez, o cambios locales sin subir
+      last=remote;setBase(remote,baseUpd);
       if(remote!==JSON.stringify(App.data()))App.replace(JSON.parse(remote),true);
       sync("Sincronizado");
       App.open();
@@ -2362,7 +2441,7 @@ onAuthStateChanged(auth,user=>{
     }
     const txt=snap.exists()?snap.get("data"):null;
     if(txt==null||dirty||txt===last)return;
-    last=txt;App.replace(JSON.parse(txt),false);sync("Actualizado desde otro dispositivo");
+    last=txt;setBase(txt,Number(snap.get("upd")||0));App.replace(JSON.parse(txt),false);sync("Actualizado desde otro dispositivo");
   },e=>{sync(errText(e),true);if(!ready)App.gate("error",errText(e));});
 });
 </script>
