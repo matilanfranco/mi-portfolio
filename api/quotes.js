@@ -2,7 +2,9 @@
 // Como eToro: price es lo último que se operó, también antes de la apertura (desde las 4:00 de Nueva York) y después
 // del cierre (hasta las 20:00), y mueve el valor de la posición; la ganancia del día es solo la de la rueda normal:
 // reg (el precio de la rueda, o su cierre) contra prev (el cierre oficial de la rueda anterior).
-// Responde {status, quotes:[{s, price, reg, prev, session, type}]}; session: "regular", "pre", "post" o "closed";
+// Desde las 20:00 (mercado nocturno y antes de la apertura) eToro ya cuenta el día siguiente: prev es el último cierre
+// de la rueda y reg va vacío. Responde {status, quotes:[{s, price, reg, prev, session, type}]}; session: "regular",
+// "pre", "post", "overnight" o "closed";
 // type: "ETF" o "EQUITY" (acción), para separarlos en el reparto.
 const MAX = 100;
 
@@ -40,11 +42,21 @@ async function one(symbol) {
   if (now >= rp.start && now < rp.end) session = "regular";
   else if (now >= pre.start && now < pre.end) session = "pre";
   else if (now >= post.start && now < post.end) session = "post";
+  // mercado nocturno (desde dic. 2026 Nasdaq y NYSE Arca operan 23/5): de 20:00 a 4:00 de Nueva York, de domingo
+  // a la noche hasta el viernes de madrugada. Yahoo no da velas de ese horario, pero sí fulldayPrice, que es el último
+  // precio contando lo operado de noche (coincide con eToro).
+  const et = new Date((now + off) * 1000), wd = et.getUTCDay(), hr = et.getUTCHours();
+  if (session === "closed" && ((hr >= 20 && wd >= 0 && wd <= 4) || (hr < 4 && wd >= 1 && wd <= 5))) session = "overnight";
   // en la rueda normal manda el precio en vivo de Yahoo; fuera de ella, la última vela operada
   const reg = m.regularMarketPrice, regAt = m.regularMarketTime || 0;
   let price = reg;
   if (session !== "regular" && last && last.t > regAt) price = last.c;
+  if (session === "overnight" && m.fulldayPrice > 0) price = m.fulldayPrice;
   if (!(price > 0) || !(reg > 0)) throw new Error("sin datos");
+  // como eToro: desde las 20:00 (nocturno y antes de la apertura) ya cuenta el día siguiente, y la ganancia del día
+  // es el precio contra el último cierre de la rueda; no hay "fuera de horario" aparte
+  if (session === "overnight" || session === "pre")
+    return { s: symbol, price: price, reg: null, prev: reg, session: session, type: m.instrumentType || null };
   // cierre oficial anterior: la última vela diaria de un día anterior al de la rueda de reg
   const ref = day(regAt), dc = candles(daily);
   let prev = null;
